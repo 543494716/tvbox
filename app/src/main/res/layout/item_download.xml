@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/shape_user_focus"
+    android:focusable="true"
+    android:orientation="vertical"
+    android:paddingLeft="@dimen/vs_20"
+    android:paddingTop="@dimen/vs_10"
+    android:paddingRight="@dimen/vs_20"
+    android:paddingBottom="@dimen/vs_10">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <CheckBox
+            android:id="@+id/cbDownloadSelect"
+            android:layout_width="@dimen/vs_28"
+            android:layout_height="@dimen/vs_28"
+            android:layout_gravity="center_vertical"
+            android:layout_marginEnd="@dimen/vs_10"
+            android:layout_marginRight="@dimen/vs_10"
+            android:clickable="false"
+            android:focusable="false"
+            android:visibility="gone" />
+
+        <!-- 文件名多数很长(带文件大小/集数)，给两行，避免只显示半截 -->
+        <TextView
+            android:id="@+id/tvDownloadTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="@android:color/white"
+            android:textSize="@dimen/ts_24" />
+
+        <TextView
+            android:id="@+id/tvDownloadStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/vs_10"
+            android:layout_marginLeft="@dimen/vs_10"
+            android:textColor="@color/color_02F8E1"
+            android:textSize="@dimen/ts_20" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvDownloadSize"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="@color/color_BBFFFFFF"
+        android:textSize="@dimen/ts_18" />
+
+    <ProgressBar
+        android:id="@+id/pbDownload"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/vs_10"
+        android:layout_marginTop="@dimen/vs_5"
+        android:max="100" />
+</LinearLayout>

@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:paddingLeft="@dimen/vs_20"
+    android:paddingTop="@dimen/vs_20"
+    android:paddingRight="@dimen/vs_20"
+    android:paddingBottom="@dimen/vs_20">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/vs_50"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:focusable="false"
+            android:text="错误日志"
+            android:textColor="@android:color/white"
+            android:textSize="@dimen/ts_28"
+            android:textStyle="bold" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/tvErrorLogCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:focusable="false"
+            android:text=""
+            android:textColor="@color/color_BBFFFFFF"
+            android:textSize="@dimen/ts_20" />
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="@dimen/vs_10"
+        android:layout_weight="1"
+        android:background="#66000000"
+        android:padding="@dimen/vs_10"
+        android:scrollbars="vertical">
+
+        <TextView
+            android:id="@+id/tvErrorLogContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="false"
+            android:lineSpacingExtra="@dimen/vs_5"
+            android:text=""
+            android:textColor="@android:color/white"
+            android:textSize="@dimen/ts_20"
+            android:typeface="monospace" />
+    </ScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/vs_10"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btnErrorLogRefresh"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/button_danmu_setting"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingLeft="@dimen/vs_20"
+            android:paddingTop="@dimen/vs_10"
+            android:paddingRight="@dimen/vs_20"
+            android:paddingBottom="@dimen/vs_10"
+            android:text="刷新"
+            android:textColor="@color/color_02F8E1"
+            android:textSize="@dimen/ts_20" />
+
+        <TextView
+            android:id="@+id/btnErrorLogClear"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/vs_10"
+            android:layout_marginLeft="@dimen/vs_10"
+            android:background="@drawable/button_danmu_setting"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingLeft="@dimen/vs_20"
+            android:paddingTop="@dimen/vs_10"
+            android:paddingRight="@dimen/vs_20"
+            android:paddingBottom="@dimen/vs_10"
+            android:text="清空"
+            android:textColor="@color/dialog_text_primary"
+            android:textSize="@dimen/ts_20" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/btnErrorLogBack"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/button_danmu_setting"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingLeft="@dimen/vs_30"
+            android:paddingTop="@dimen/vs_10"
+            android:paddingRight="@dimen/vs_30"
+            android:paddingBottom="@dimen/vs_10"
+            android:text="返回"
+            android:textColor="@color/dialog_text_primary"
+            android:textSize="@dimen/ts_20" />
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="@dimen/vs_640"
+        android:layout_height="@dimen/vs_960"
+        android:layout_gravity="center"
+        android:background="@drawable/shape_danmu_setting_bg"
+        android:orientation="vertical"
+        android:padding="@dimen/vs_30">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="false"
+            android:text="源订阅更新"
+            android:textColor="@color/dialog_text_primary"
+            android:textSize="@dimen/ts_28"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/vs_20"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tabVod"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/button_danmu_setting"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingTop="@dimen/vs_10"
+                android:paddingBottom="@dimen/vs_10"
+                android:text="点播源"
+                android:textColor="@color/dialog_text_primary"
+                android:textSize="@dimen/ts_24" />
+
+            <TextView
+                android:id="@+id/tabLive"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/vs_10"
+                android:layout_marginLeft="@dimen/vs_10"
+                android:layout_weight="1"
+                android:background="@drawable/button_danmu_setting"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingTop="@dimen/vs_10"
+                android:paddingBottom="@dimen/vs_10"
+                android:text="直播源"
+                android:textColor="@color/dialog_text_primary"
+                android:textSize="@dimen/ts_24" />
+
+            <TextView
+                android:id="@+id/btnRefresh"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/vs_10"
+                android:layout_marginLeft="@dimen/vs_10"
+                android:layout_weight="1"
+                android:background="@drawable/button_danmu_setting"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingTop="@dimen/vs_10"
+                android:paddingBottom="@dimen/vs_10"
+                android:text="刷新"
+                android:textColor="@color/color_02F8E1"
+                android:textSize="@dimen/ts_24" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="@dimen/vs_20"
+            android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false">
+
+            <com.owen.tvrecyclerview.widget.TvRecyclerView
+                android:id="@+id/sourceList"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:paddingTop="@dimen/vs_5"
+                android:paddingBottom="@dimen/vs_5"
+                app:tv_layoutManager="V7LinearLayoutManager"
+                app:tv_selectedItemIsCentered="false"
+                app:tv_verticalSpacingWithMargins="@dimen/vs_10" />
+
+            <TextView
+                android:id="@+id/tvEmpty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:focusable="false"
+                android:text="清单为空，请点击上方刷新"
+                android:textColor="@color/color_BBFFFFFF"
+                android:textSize="@dimen/ts_22"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/tvTip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/vs_20"
+            android:ellipsize="end"
+            android:focusable="false"
+            android:singleLine="true"
+            android:text="刷新=更新并校验，也可单独校验"
+            android:textColor="@color/color_BBFFFFFF"
+            android:textSize="@dimen/ts_20" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/vs_10"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnVerifyVod"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/button_danmu_setting"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingTop="@dimen/vs_10"
+                android:paddingBottom="@dimen/vs_10"
+                android:text="校验点播源"
+                android:textColor="@color/color_02F8E1"
+                android:textSize="@dimen/ts_20" />
+
+            <TextView
+                android:id="@+id/btnVerifyLive"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/vs_10"
+                android:layout_marginLeft="@dimen/vs_10"
+                android:layout_weight="1"
+                android:background="@drawable/button_danmu_setting"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingTop="@dimen/vs_10"
+                android:paddingBottom="@dimen/vs_10"
+                android:text="校验直播源"
+                android:textColor="@color/color_02F8E1"
+                android:textSize="@dimen/ts_20" />
+
+            <TextView
+                android:id="@+id/btnRestore"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="@dimen/vs_10"
+                android:layout_marginRight="@dimen/vs_10"
+                android:background="@drawable/button_danmu_setting"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingLeft="@dimen/vs_20"
+                android:paddingTop="@dimen/vs_10"
+                android:paddingRight="@dimen/vs_20"
+                android:paddingBottom="@dimen/vs_10"
+                android:text="恢复默认"
+                android:textColor="@color/dialog_text_primary"
+                android:textSize="@dimen/ts_20" />
+
+            <TextView
+                android:id="@+id/btnClose"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/button_danmu_setting"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingLeft="@dimen/vs_40"
+                android:paddingTop="@dimen/vs_10"
+                android:paddingRight="@dimen/vs_40"
+                android:paddingBottom="@dimen/vs_10"
+                android:text="关闭"
+                android:textColor="@color/dialog_text_primary"
+                android:textSize="@dimen/ts_22" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

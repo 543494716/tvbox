@@ -104,6 +104,7 @@ public class DetailActivity extends BaseActivity {
     private View thumbContainer;
     private ImageView ivThumb;
     private TextView tvName;
+    private TextView tvEpisodeName;
     private TextView tvYear;
     private TextView tvSite;
     private TextView tvArea;
@@ -196,6 +197,7 @@ public class DetailActivity extends BaseActivity {
             }
         } catch (Throwable ignored) {
         }
+        updateEpisodeNameDisplay();
     }
 
     @Override
@@ -310,6 +312,7 @@ public class DetailActivity extends BaseActivity {
         ivThumb = findViewById(R.id.ivThumb);
         applyThumbPreviewStyle();
         tvName = findViewById(R.id.tvName);
+        tvEpisodeName = findViewById(R.id.tvEpisodeName);
         tvYear = findViewById(R.id.tvYear);
         tvSite = findViewById(R.id.tvSite);
         tvArea = findViewById(R.id.tvArea);
@@ -796,6 +799,7 @@ public class DetailActivity extends BaseActivity {
     private void jumpToPlay() {
         if (vodInfo != null && vodInfo.seriesMap.get(vodInfo.playFlag).size() > 0) {
             preFlag = vodInfo.playFlag;
+            updateEpisodeNameDisplay();
             //更新播放地址
             setTextShow(tvPlayUrl, "播放地址：", vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.playIndex).url);
             Bundle bundle = new Bundle();
@@ -1124,6 +1128,7 @@ public class DetailActivity extends BaseActivity {
                         mGridViewFlag.scrollToPosition(flagScrollTo);
 
                         refreshList();
+                        updateEpisodeNameDisplay();
                         if (showPreview) {
                             //从历史记录/搜索结果进入详情、或切换线路时都**不自动播放**：
                             //先展示所有线路和集数，等用户手动点某一集再开始播
@@ -1700,6 +1705,7 @@ public class DetailActivity extends BaseActivity {
                     if(!isFirstLoad)mGridView.setSelection(index);
                     vodInfo.playIndex = index;
                     routeSwitchSeries = seriesAdapter.getData().get(index);
+                    updateEpisodeNameDisplay();
                     //保存历史
                     insertVod(firstsourceKey, vodInfo);
                     isFirstLoad = false;
@@ -1932,6 +1938,7 @@ public class DetailActivity extends BaseActivity {
         }
         if (newIndex >= 0) {
             setTvPlayUrl(newSeriesList.get(newIndex).url);
+            updateEpisodeNameDisplay();
         }
 
         int flagIndex = -1;
@@ -2325,7 +2332,8 @@ public class DetailActivity extends BaseActivity {
     }
 
     /**
-     * 把勾选的剧集加入下载队列
+     * 把勾选的剧集加入下载队列：
+     * 手动下载任务会一直下完(不受自动缓存换集停止影响)，已存在自动缓存任务则直接转为手动任务并续传。
      */
     private void enqueueDownloadEpisodes(String playFlag, ArrayList<VodInfo.VodSeries> episodes) {
         if (episodes == null || episodes.isEmpty()) {
@@ -2336,6 +2344,37 @@ public class DetailActivity extends BaseActivity {
         int count = 0;
         for (VodInfo.VodSeries series : episodes) {
             if (series == null || TextUtils.isEmpty(series.url)) {
+                continue;
+            }
+            com.github.tvbox.osc.bean.DownloadTask existing = null;
+            boolean alreadyDone = false;
+            for (com.github.tvbox.osc.bean.DownloadTask task :
+                    com.github.tvbox.osc.util.download.DownloadStore.get().getTasks()) {
+                if (task == null) {
+                    continue;
+                }
+                if (TextUtils.equals(task.title, vodInfo.name)
+                        && TextUtils.equals(task.episode, series.name)) {
+                    if (task.isDone()) {
+                        alreadyDone = true;
+                    } else {
+                        existing = task;
+                        break;
+                    }
+                }
+            }
+            if (alreadyDone && existing == null) {
+                continue;
+            }
+            if (existing != null) {
+                //播放自动缓存建的任务转成手动下载：不再被换集逻辑停止，并从断点/当前位置继续
+                existing.autoCache = false;
+                if (existing.status != com.github.tvbox.osc.bean.DownloadTask.STATUS_RUNNING) {
+                    downloader.start(existing);
+                } else {
+                    com.github.tvbox.osc.util.download.DownloadStore.get().update(existing);
+                }
+                count++;
                 continue;
             }
             com.github.tvbox.osc.bean.DownloadTask task = downloader.createTask(
@@ -2375,5 +2414,29 @@ public class DetailActivity extends BaseActivity {
     private void setTvPlayUrl(String url)
     {
         setTextShow(tvPlayUrl, "播放地址：", url);
+    }
+
+    /**
+     * 标题右侧显示当前集完整名字（带真实集号，与选集列表里显示的一致）。
+     */
+    private void updateEpisodeNameDisplay() {
+        try {
+            if (tvEpisodeName == null) {
+                return;
+            }
+            String text = "";
+            if (vodInfo != null && vodInfo.seriesMap != null && !TextUtils.isEmpty(vodInfo.playFlag)) {
+                List<VodInfo.VodSeries> list = vodInfo.seriesMap.get(vodInfo.playFlag);
+                if (list != null && vodInfo.playIndex >= 0 && vodInfo.playIndex < list.size()) {
+                    VodInfo.VodSeries series = list.get(vodInfo.playIndex);
+                    if (series != null && !TextUtils.isEmpty(series.name)) {
+                        int number = vodInfo.reverseSort ? list.size() - vodInfo.playIndex : vodInfo.playIndex + 1;
+                        text = com.github.tvbox.osc.util.EpisodeName.withIndex(number, series.name);
+                    }
+                }
+            }
+            tvEpisodeName.setText(text);
+        } catch (Throwable ignored) {
+        }
     }
 }

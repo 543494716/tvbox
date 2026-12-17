@@ -89,27 +89,8 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     @Override
     protected void onFragmentResume() {
         super.onFragmentResume();
-        if (Hawk.get(HawkConfig.HOME_REC_STYLE, false)) {
-            tvHotList.setVisibility(View.VISIBLE);
-            tvHotList.setHasFixedSize(true);
-            int spanCount = 5;
-            if(style!=null && Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 1)spanCount=ImgUtil.spanCountByStyle(style,spanCount);
-            if (isPortraitScreen()) spanCount = Math.min(spanCount, 2);
-            tvHotList.setLayoutManager(new V7GridLayoutManager(this.mContext, spanCount));
-            int paddingLeft = -tvHotList.mHorizontalSpacingWithMargins / 2 + getResources().getDimensionPixelSize(R.dimen.vs_6);
-            int paddingTop = getResources().getDimensionPixelSize(R.dimen.vs_20);
-            int paddingRight = -tvHotList.mHorizontalSpacingWithMargins / 2 + getResources().getDimensionPixelSize(R.dimen.vs_6);
-            int paddingBottom = getResources().getDimensionPixelSize(R.dimen.vs_20);
-            tvHotList.setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom);
-        } else {
-            tvHotList.setVisibility(View.VISIBLE);
-            tvHotList.setLayoutManager(new V7LinearLayoutManager(this.mContext, V7LinearLayoutManager.HORIZONTAL, false));
-            int paddingLeft = -tvHotList.mHorizontalSpacingWithMargins / 2 + getResources().getDimensionPixelSize(R.dimen.vs_6);
-            int paddingTop = getResources().getDimensionPixelSize(R.dimen.vs_20);
-            int paddingRight = -tvHotList.mHorizontalSpacingWithMargins / 2 + getResources().getDimensionPixelSize(R.dimen.vs_6);
-            int paddingBottom = getResources().getDimensionPixelSize(R.dimen.vs_20);
-            tvHotList.setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom);
-        }
+        //首页推荐统一使用网格布局(自动换行)，不再受"首页多行"开关影响
+        applyHotListLayout();
         if (Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 2) {
             List<VodInfo> allVodRecord = RoomDataManger.getAllVodRecord(20);
             List<Movie.Video> vodList = new ArrayList<>();
@@ -153,6 +134,30 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         mActivity.startActivity(newIntent);
     }
 
+    /**
+     * 首页推荐列表统一使用网格布局，自动换行铺满多行。
+     */
+    private void applyHotListLayout() {
+        if (tvHotList == null) {
+            return;
+        }
+        tvHotList.setVisibility(View.VISIBLE);
+        tvHotList.setHasFixedSize(false);
+        int spanCount = 5;
+        if (style != null && Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 1) {
+            spanCount = ImgUtil.spanCountByStyle(style, spanCount);
+        }
+        if (isPortraitScreen()) {
+            spanCount = Math.min(Math.max(spanCount, 2), 2);
+        }
+        tvHotList.setLayoutManager(new V7GridLayoutManager(this.mContext, spanCount));
+        int paddingLeft = -tvHotList.mHorizontalSpacingWithMargins / 2 + getResources().getDimensionPixelSize(R.dimen.vs_6);
+        int paddingTop = getResources().getDimensionPixelSize(R.dimen.vs_20);
+        int paddingRight = -tvHotList.mHorizontalSpacingWithMargins / 2 + getResources().getDimensionPixelSize(R.dimen.vs_6);
+        int paddingBottom = getResources().getDimensionPixelSize(R.dimen.vs_20);
+        tvHotList.setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom);
+    }
+
     private ImgUtil.Style style;
     @Override
     protected void init() {
@@ -181,14 +186,16 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             tvDownload.setOnClickListener(this);
         }
         tvHotList = findViewById(R.id.tvHotList);
-        if (Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 1 && homeSourceRec!=null) {
+        if (Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 1) {
             style=ImgUtil.initStyle();
         }
         String tvRate="";
-        if(Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 0){
+        int homeRecType = Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC);
+        if(homeRecType == 0){
             tvRate="豆瓣热播";
-        }else if(Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 1){
-          tvRate= homeSourceRec!=null?"站点推荐":"豆瓣热播";
+        }else if(homeRecType == 1){
+            //站点推荐模式下只显示站点推荐，没有数据时也不能冒充豆瓣热播
+            tvRate="站点推荐";
         }
         homeHotVodAdapter = new HomeHotVodAdapter(style,tvRate);
         homeHotVodAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
@@ -279,14 +286,19 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     }
 
     private void initHomeHotVod(HomeHotVodAdapter adapter) {
-        if (Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 1) {
-            if (homeSourceRec != null) {
+        int homeRecType = Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC);
+        if (homeRecType == 1) {
+            //站点推荐：有站点推荐数据就显示；没有就留空，不请求/不显示豆瓣推荐
+            if (homeSourceRec != null && !homeSourceRec.isEmpty()) {
                 adapter.setNewData(homeSourceRec);
-                return;
+            } else {
+                adapter.setNewData(new ArrayList<Movie.Video>());
             }
-        } else if (Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 2) {
+            return;
+        } else if (homeRecType == 2) {
             return;
         }
+        //只有明确选择"豆瓣热播"(HOME_REC==0)时才请求豆瓣数据
         setDouBanData(adapter);
     }
 

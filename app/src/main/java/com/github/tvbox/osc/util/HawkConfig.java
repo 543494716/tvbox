@@ -7,6 +7,14 @@ package com.github.tvbox.osc.util;
  */
 public class HawkConfig {
     public static final String API_URL = "api_url";
+    /** 用户手动选择的点播源(优先项；自动切换不改写；下次启动优先探测它) */
+    public static final String SOURCE_VOD_MANUAL = "source_vod_manual";
+    /** 用户手动选择的直播源(优先项) */
+    public static final String SOURCE_LIVE_MANUAL = "source_live_manual";
+    /** 上次成功使用的点播源(自动/手动探测成功后记录) */
+    public static final String SOURCE_VOD_LAST = "source_vod_last";
+    /** 上次成功使用的直播源 */
+    public static final String SOURCE_LIVE_LAST = "source_live_last";
     public static final String EPG_URL = "epg_url";
     public static final String SHOW_PREVIEW = "show_preview";
     public static final String API_HISTORY = "api_history";
@@ -64,9 +72,11 @@ public class HawkConfig {
     /** 自动换线默认值迁移标记(老版本默认开启，新版本默认关闭) */
     public static final String AUTO_SWITCH_LINE_MIGRATED = "auto_switch_line_migrated";
     public static final String SCREEN_DISPLAY = "screen_display";
-    //屏幕方向 0:横屏(默认,保持原有行为) 1:竖屏
+    //屏幕方向 0:横屏 1:竖屏 2:自动(按设备类型:手机竖屏/TV横屏, 默认)
     public static final int SCREEN_ORIENTATION_LANDSCAPE = 0;
     public static final int SCREEN_ORIENTATION_PORTRAIT = 1;
+    public static final int SCREEN_ORIENTATION_AUTO = 2;
+    public static final int SCREEN_ORIENTATION_DEFAULT = SCREEN_ORIENTATION_AUTO;
     public static final String SCREEN_ORIENTATION = "screen_orientation";
     //源订阅相关
     public static final String SOURCE_LIST = "source_list";

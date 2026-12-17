@@ -41,11 +41,19 @@ public class HomeHotVodAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHol
         tvDel.setVisibility(HawkConfig.hotVodDelete ? View.VISIBLE : View.GONE);
 
         TextView tvRate = helper.getView(R.id.tvRate);
-        if (Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 2) {
+        String rateText = tvRateValue;
+        int homeRecType = Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC);
+        if (homeRecType == 2) {
             SourceBean bean = ApiConfig.get().getSource(item.sourceKey);
-            tvRateValue = bean != null ? bean.getName() : "";
+            rateText = bean != null ? bean.getName() : "";
+        } else if (homeRecType == 1) {
+            //站点推荐：左上角显示影片分类标签(电影/电视剧/综艺/动漫等)，没有分类时回退"站点推荐"
+            String typeLabel = shortTypeLabel(item.type);
+            if (!TextUtils.isEmpty(typeLabel)) {
+                rateText = typeLabel;
+            }
         }
-        tvRate.setText(tvRateValue);
+        tvRate.setText(rateText);
 
         TextView tvNote = helper.getView(R.id.tvNote);
         if (item.note == null || item.note.isEmpty()) {
@@ -87,5 +95,24 @@ public class HomeHotVodAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHol
             containerParams.width = AutoSizeUtils.mm2px(mContext, width);
             container.setLayoutParams(containerParams);
         }
+    }
+
+    /**
+     * 分类标签取短分类名：如 "电影"、"电视剧"、"国产剧"、"综艺"。
+     * 源的 type_name 有时是 "剧情 / 爱情 / 古装" 这类长串，只取第一段并截短避免撑出卡片。
+     */
+    private static String shortTypeLabel(String type) {
+        if (TextUtils.isEmpty(type)) {
+            return "";
+        }
+        String value = type.trim();
+        String[] parts = value.split("[/,，、|｜]");
+        if (parts.length > 0 && !TextUtils.isEmpty(parts[0].trim())) {
+            value = parts[0].trim();
+        }
+        if (value.length() > 6) {
+            value = value.substring(0, 6);
+        }
+        return value;
     }
 }

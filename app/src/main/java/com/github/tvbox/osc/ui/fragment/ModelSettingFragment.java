@@ -228,13 +228,14 @@ public class ModelSettingFragment extends BaseLazyFragment {
         tvHomeDefaultShow = findViewById(R.id.tvHomeText);
         tvHomeDefaultShow.setText(Hawk.get(HawkConfig.DEFAULT_LOAD_LIVE, false) ? "直播" : "点播");
         tvScreenOrientation = findViewById(R.id.tvScreenOrientation);
-        tvScreenOrientation.setText(getScreenOrientationName(Hawk.get(HawkConfig.SCREEN_ORIENTATION, HawkConfig.SCREEN_ORIENTATION_LANDSCAPE)));
+        tvScreenOrientation.setText(getScreenOrientationName(Hawk.get(HawkConfig.SCREEN_ORIENTATION, HawkConfig.SCREEN_ORIENTATION_DEFAULT)));
         findViewById(R.id.llScreenOrientation).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
-                int current = Hawk.get(HawkConfig.SCREEN_ORIENTATION, HawkConfig.SCREEN_ORIENTATION_LANDSCAPE);
+                int current = Hawk.get(HawkConfig.SCREEN_ORIENTATION, HawkConfig.SCREEN_ORIENTATION_DEFAULT);
                 ArrayList<Integer> orientations = new ArrayList<>();
+                orientations.add(HawkConfig.SCREEN_ORIENTATION_AUTO);
                 orientations.add(HawkConfig.SCREEN_ORIENTATION_LANDSCAPE);
                 orientations.add(HawkConfig.SCREEN_ORIENTATION_PORTRAIT);
                 int defaultPos = Math.max(0, orientations.indexOf(current));
@@ -243,10 +244,13 @@ public class ModelSettingFragment extends BaseLazyFragment {
                 dialog.setAdapter(new SelectDialogAdapter.SelectDialogInterface<Integer>() {
                     @Override
                     public void click(Integer value, int pos) {
+                        boolean wasPortrait = com.github.tvbox.osc.util.ScreenModeHelper.isSettingPortrait();
                         Hawk.put(HawkConfig.SCREEN_ORIENTATION, value);
+                        boolean nowPortrait = com.github.tvbox.osc.util.ScreenModeHelper.isSettingPortrait();
                         tvScreenOrientation.setText(getScreenOrientationName(value));
                         dialog.dismiss();
-                        restartAppAfterScreenOrientation(value != current);
+                        //只有实际生效的横竖屏方向改变时才需要重启界面
+                        restartAppAfterScreenOrientation(wasPortrait != nowPortrait);
                     }
 
                     @Override
@@ -448,7 +452,8 @@ public class ModelSettingFragment extends BaseLazyFragment {
                     @Override
                     public void onchange(String api) {
                         String oldApi = Hawk.get(HawkConfig.API_URL, "");
-                        Hawk.put(HawkConfig.API_URL, api);
+                        //用户手动切换点播源：记为优先项
+                        com.github.tvbox.osc.util.SourceAutoSelector.setManualVod(api);
                         if (!HistoryHelper.isApiLineHistory(api)) {
                             HistoryHelper.clearApiLineList();
                         }
@@ -495,8 +500,8 @@ public class ModelSettingFragment extends BaseLazyFragment {
                         if (!HistoryHelper.isApiLineHistory(value)) {
                             HistoryHelper.clearApiLineList();
                         }
-                        Hawk.put(HawkConfig.API_URL, value);
-                        Hawk.put(HawkConfig.LIVE_API_URL, value);
+                        com.github.tvbox.osc.util.SourceAutoSelector.setManualVod(value);
+                        com.github.tvbox.osc.util.SourceAutoSelector.setManualLive(value);
                         HistoryHelper.setLiveApiHistory(value);
                         tvApi.setText(value);
                         refreshApiLineText();
@@ -541,8 +546,8 @@ public class ModelSettingFragment extends BaseLazyFragment {
                         if (newApi.isEmpty()) {
                             return;
                         }
-                        Hawk.put(HawkConfig.API_URL, newApi);
-                        Hawk.put(HawkConfig.LIVE_API_URL, newApi);
+                        com.github.tvbox.osc.util.SourceAutoSelector.setManualVod(newApi);
+                        com.github.tvbox.osc.util.SourceAutoSelector.setManualLive(newApi);
                         HistoryHelper.setLiveApiHistory(newApi);
                         tvApi.setText(newApi);
                         refreshApiLineText();
@@ -1289,7 +1294,7 @@ public class ModelSettingFragment extends BaseLazyFragment {
         if (url == null || url.isEmpty()) return;
         String oldApi = Hawk.get(HawkConfig.API_URL, "");
         HistoryHelper.setApiHistory(url);
-        Hawk.put(HawkConfig.API_URL, url);
+        com.github.tvbox.osc.util.SourceAutoSelector.setManualVod(url);
         tvApi.setText(url);
         refreshApiLineText();
         if (url.equals(oldApi)) {
@@ -1305,7 +1310,7 @@ public class ModelSettingFragment extends BaseLazyFragment {
     private void applyLiveSource(String url) {
         if (url == null || url.isEmpty()) return;
         HistoryHelper.setLiveApiHistory(url);
-        Hawk.put(HawkConfig.LIVE_API_URL, url);
+        com.github.tvbox.osc.util.SourceAutoSelector.setManualLive(url);
         Toast.makeText(mContext, "已应用直播源，即将重新加载!", Toast.LENGTH_SHORT).show();
         clearConfigSwitchCache();
         new Handler().postDelayed(new Runnable() {
@@ -1330,7 +1335,12 @@ public class ModelSettingFragment extends BaseLazyFragment {
     }
 
     String getScreenOrientationName(int type) {
-        return type == HawkConfig.SCREEN_ORIENTATION_PORTRAIT ? "竖屏" : "横屏";
+        if (type == HawkConfig.SCREEN_ORIENTATION_PORTRAIT) {
+            return "竖屏";
+        } else if (type == HawkConfig.SCREEN_ORIENTATION_LANDSCAPE) {
+            return "横屏";
+        }
+        return "自动";
     }
 
     String getHomeRecName(int type) {

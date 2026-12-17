@@ -158,10 +158,16 @@ public class SourceVerifier {
      * 404/500 等错误响应体(往往是错误页)不能算"可用"，否则校验删不掉失效源。
      */
     private static String fetch(SourceItem item) {
+        return fetch(item, 0);
+    }
+
+    private static String fetch(SourceItem item, long timeoutMs) {
         okhttp3.Response response = null;
         try {
-            okhttp3.Request request = new okhttp3.Request.Builder().url(item.getUrl()).build();
-            response = OkHttp.client().newCall(request).execute();
+            String url = SourceStore.toAsciiUrl(item.getUrl());
+            okhttp3.Request request = new okhttp3.Request.Builder().url(url).build();
+            okhttp3.OkHttpClient client = timeoutMs > 0 ? OkHttp.client(timeoutMs) : OkHttp.client();
+            response = client.newCall(request).execute();
             if (!response.isSuccessful() || response.body() == null) {
                 return "";
             }
@@ -176,6 +182,38 @@ public class SourceVerifier {
                 } catch (Throwable ignored) {
                 }
             }
+        }
+    }
+
+    /**
+     * 单个源的同步探测（供启动自动选源/故障切换按顺序逐个调用）。
+     *
+     * <p>判定标准与批量校验一致：点播源必须能拉取到合法配置内容；
+     * 直播源必须能拉取到且频道数不少于 {@link #MIN_LIVE_CHANNELS}。
+     * 非 http 地址(clan:// 等本地地址)无法探测，直接视为可用。
+     *
+     * @param item      待探测源
+     * @param timeoutMs 连接/读取/写入超时(毫秒)，&lt;=0 使用默认超时
+     * @return 是否可用
+     */
+    public static boolean probe(SourceItem item, long timeoutMs) {
+        if (item == null || TextUtils.isEmpty(item.getUrl())) {
+            return false;
+        }
+        if (!item.getUrl().startsWith("http")) {
+            return true;
+        }
+        try {
+            String content = fetch(item, timeoutMs);
+            if (TextUtils.isEmpty(content)) {
+                return false;
+            }
+            if (item.isLive()) {
+                return countLiveChannels(content) >= MIN_LIVE_CHANNELS;
+            }
+            return isVodConfig(content);
+        } catch (Throwable th) {
+            return false;
         }
     }
 

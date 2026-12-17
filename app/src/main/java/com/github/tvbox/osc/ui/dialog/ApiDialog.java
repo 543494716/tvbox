@@ -105,7 +105,7 @@ public class ApiDialog extends BaseDialog {
                     @Override
                     public void click(String value) {
                         inputApiLive.setText(value);
-                        Hawk.put(HawkConfig.LIVE_API_URL, value);
+                        com.github.tvbox.osc.util.SourceAutoSelector.setManualLive(value);
                         dialog.dismiss();
                     }
 
@@ -241,7 +241,7 @@ public class ApiDialog extends BaseDialog {
         if (!newLiveApi.isEmpty()) {
             HistoryHelper.setLiveApiHistory(newLiveApi);
         }
-        Hawk.put(HawkConfig.LIVE_API_URL, newLiveApi);
+        com.github.tvbox.osc.util.SourceAutoSelector.setManualLive(newLiveApi);
         if (listener != null) listener.onchange(newApi);
         dismiss();
     }

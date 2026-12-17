@@ -2813,7 +2813,7 @@ public class LivePlayActivity extends BaseActivity {
                 liveSettingItemAdapter.selectItem(position, true, true);
                 if (value.equals(oldLiveApi)) break;
                 final int requestId = ++liveConfigRequestId;
-                Hawk.put(HawkConfig.LIVE_API_URL, value);
+                com.github.tvbox.osc.util.SourceAutoSelector.setManualLive(value);
                 HistoryHelper.setLiveApiHistory(value);
                 ApiConfig.get().refreshLiveApiHistoryItems();
                 ApiConfig.get().loadLiveConfig(false, new ApiConfig.LoadConfigCallback() {

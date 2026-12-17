@@ -308,6 +308,10 @@ public class ApiConfig {
     }
 
     public void loadLiveConfig(boolean useCache, LoadConfigCallback callback) {
+        loadLiveConfig(useCache, callback, new HashSet<String>());
+    }
+
+    private void loadLiveConfig(boolean useCache, LoadConfigCallback callback, final Set<String> excludedLiveUrls) {
         String apiUrl = Hawk.get(HawkConfig.LIVE_API_URL, "");
         if (apiUrl.isEmpty()) {
             apiUrl = Hawk.get(HawkConfig.API_URL, "");
@@ -319,6 +323,7 @@ public class ApiConfig {
         final String liveApiUrl = apiUrl;
         String liveApiConfigUrl = configUrl(liveApiUrl);
         final String liveConfigKey = TempKey;
+        final Set<String> excluded = excludedLiveUrls == null ? new HashSet<String>() : excludedLiveUrls;
         File live_cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(liveApiUrl));
         LOG.i("echo-load live config "+liveApiUrl);
         if (useCache && live_cache.exists()) {
@@ -339,7 +344,7 @@ public class ApiConfig {
                 try {
                     parseLiveConfigContent(liveApiUrl, json);
                     if (!hasLiveConfigResult()) {
-                        callback.error("直播配置解析失败");
+                        fallbackLiveConfig(liveApiUrl, callback, excluded, "直播配置解析失败");
                         return;
                     }
                     loadedLiveConfigUrl = liveApiUrl;
@@ -347,7 +352,7 @@ public class ApiConfig {
                     callback.success();
                 } catch (Throwable th) {
                     th.printStackTrace();
-                    callback.error("直播配置解析失败");
+                    fallbackLiveConfig(liveApiUrl, callback, excluded, "直播配置解析失败");
                 }
             }
 
@@ -365,9 +370,48 @@ public class ApiConfig {
                         th.printStackTrace();
                     }
                 }
-                callback.error("直播配置拉取失败");
+                fallbackLiveConfig(liveApiUrl, callback, excluded, "直播配置拉取失败");
             }
         });
+    }
+
+    /**
+     * 直播源运行期故障切换：当前直播源拉取/解析失败时，按内置规则自动探测下一个可用直播源并重载。
+     * 持久化不覆盖手动优先项；所有候选都不可用时才回调失败。
+     */
+    private void fallbackLiveConfig(final String failedUrl, final LoadConfigCallback callback,
+                                    final Set<String> excludedUrls, final String reason) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                if (excludedUrls != null && !TextUtils.isEmpty(failedUrl)) {
+                    excludedUrls.add(failedUrl);
+                }
+                com.github.tvbox.osc.bean.SourceItem next = com.github.tvbox.osc.util.SourceAutoSelector
+                        .findNextAvailable(com.github.tvbox.osc.bean.SourceItem.TYPE_LIVE, failedUrl, excludedUrls);
+                if (next == null) {
+                    final String msg = reason + "，没有其他可用直播源";
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            callback.error(msg);
+                        }
+                    });
+                    return;
+                }
+                com.github.tvbox.osc.util.SourceAutoSelector.applyAutoChoice(
+                        com.github.tvbox.osc.bean.SourceItem.TYPE_LIVE, next);
+                final String switchTip = "直播源不可用，已自动切换为：" + next.getName();
+                LOG.i("echo-live-config-fallback:" + next.getName() + " -> " + next.getUrl());
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        callback.notice(switchTip);
+                        loadLiveConfig(false, callback, excludedUrls);
+                    }
+                });
+            }
+        }, "live-config-fallback").start();
     }
 
     private boolean hasLiveConfigResult() {

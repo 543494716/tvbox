@@ -124,6 +124,27 @@ public class SourceStore {
     }
 
     /**
+     * 只获取内置清单(assets/source_list.json)中指定类型的源，保持原始顺序，
+     * 并剔除已被校验拉黑的源。供首次安装自动选源/故障切换按内置顺序依次尝试。
+     */
+    public static synchronized List<SourceItem> getBuiltinByType(int type) {
+        List<String> removed = getRemoved();
+        List<SourceItem> result = new ArrayList<>();
+        Map<String, SourceItem> seen = new LinkedHashMap<>();
+        mergeInto(seen, parse(readAsset()));
+        for (SourceItem item : seen.values()) {
+            if (item.getType() != type) {
+                continue;
+            }
+            if (removed.contains(normalizeKey(item.getUrl()))) {
+                continue;
+            }
+            result.add(item);
+        }
+        return result;
+    }
+
+    /**
      * 用刷新结果更新本地清单（与内置清单合并去重后落盘）。
      */
     public static synchronized void saveFetched(List<SourceItem> fetched) {

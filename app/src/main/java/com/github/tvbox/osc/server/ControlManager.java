@@ -89,7 +89,7 @@ public class ControlManager {
                 @Override
                 public void onLiveApiReceived(String url) {
                     if (!TextUtils.isEmpty(url)) {
-                        Hawk.put(HawkConfig.LIVE_API_URL, url);
+                        com.github.tvbox.osc.util.SourceAutoSelector.setManualLive(url);
                         HistoryHelper.setLiveApiHistory(url);
                     }
                     EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_LIVE_API_URL_CHANGE, url));

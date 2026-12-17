@@ -130,13 +130,20 @@ public class VideoDownloader {
 
     private static VideoDownloader instance;
 
-    /** 任务线程池：线程数按上限开，真正的"同时下载任务数"由名额控制，可在设置里随时改 */
+    /** 任务线程池：线程数按上限开，真正的"同时下载任务数"由调度器按 1 秒粒度检查后再派发 */
     private final ExecutorService pool = Executors.newFixedThreadPool(MAX_DOWNLOAD_TASKS);
     /** 当前真正在下载的任务数 */
     private final java.util.concurrent.atomic.AtomicInteger runningTaskCount =
             new java.util.concurrent.atomic.AtomicInteger();
-    private final Object taskSlotLock = new Object();
+    /** 下载调度锁：待执行队列、手动优先调度、执行令牌都在它保护下 */
+    private final Object schedulerLock = new Object();
+    /** 待调度的任务(状态为 RUNNING 但还没占到下载名额)；手动下载排在最前面 */
+    private final List<DownloadTask> pendingTasks = new ArrayList<>();
     private final Set<String> runningIds = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    /** 每个任务当前有效的执行令牌：暂停/重开时会更换，旧 worker 据此自行退出不会再写文件 */
+    private final Map<String, Long> runTokens = new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong tokenSeq =
+            new java.util.concurrent.atomic.AtomicLong();
     private final OkHttpClient client;
 
     private VideoDownloader() {
@@ -192,73 +199,118 @@ public class VideoDownloader {
         if (task == null || task.isDone()) {
             return;
         }
-        if (!runningIds.add(task.id)) {
-            return;
-        }
-        task.status = DownloadTask.STATUS_RUNNING;
-        task.message = "";
-        DownloadStore.get().update(task);
-        pool.execute(new Runnable() {
-            @Override
-            public void run() {
-                //等一个"同时下载任务数"名额(超出名额的任务在这里排队)
-                if (!acquireTaskSlot(task)) {
-                    runningIds.remove(task.id);
-                    return;
-                }
-                try {
-                    download(task);
-                } finally {
-                    releaseTaskSlot();
-                }
+        synchronized (schedulerLock) {
+            Long token = runTokens.get(task.id);
+            if (token != null && task.status == DownloadTask.STATUS_RUNNING) {
+                //本来就在下
+                return;
             }
-        });
+            task.status = DownloadTask.STATUS_RUNNING;
+            task.message = "";
+            if (!pendingTasks.contains(task)) {
+                pendingTasks.add(task);
+            }
+            dispatchLocked();
+        }
+        DownloadStore.get().update(task);
+    }
+
+    /** 取出下一个可调度的任务：手动下载优先，其次按加入顺序的自动缓存 */
+    private DownloadTask pickNextLocked() {
+        DownloadTask firstAuto = null;
+        for (DownloadTask task : pendingTasks) {
+            if (task == null || task.isDone() || task.status != DownloadTask.STATUS_RUNNING) {
+                continue;
+            }
+            if (runningIds.contains(task.id)) {
+                //旧 worker 还在收尾，等它结束(它会再触发一次 dispatch)
+                continue;
+            }
+            if (!task.autoCache) {
+                return task;
+            }
+            if (firstAuto == null) {
+                firstAuto = task;
+            }
+        }
+        return firstAuto;
     }
 
     /**
-     * 申请一个"同时下载"名额。
-     *
-     * <p>设置里把"同时下载任务数"调小后，已经在下的任务不会被打断，新任务会在此排队；
-     * 调大时排队中的任务会在 1 秒内占上名额开始下载。
-     *
-     * @return false 表示排队期间任务被暂停/删除，应当放弃
+     * 按"同时下载任务数"把待执行任务派发给线程池。
+     * 必须在持有 {@link #schedulerLock} 时调用。
      */
-    private boolean acquireTaskSlot(DownloadTask task) {
-        boolean waited = false;
-        while (true) {
-            synchronized (taskSlotLock) {
-                if (task.status != DownloadTask.STATUS_RUNNING) {
-                    return false;
-                }
-                if (runningTaskCount.get() < maxDownloadTasks()) {
-                    runningTaskCount.incrementAndGet();
-                    if (waited) {
-                        LOG.i(TAG + "-dequeued:" + task.getDisplayName()
-                                + " running=" + runningTaskCount.get());
+    private void dispatchLocked() {
+        for (int i = pendingTasks.size() - 1; i >= 0; i--) {
+            DownloadTask task = pendingTasks.get(i);
+            if (task == null || task.isDone() || task.status != DownloadTask.STATUS_RUNNING) {
+                pendingTasks.remove(i);
+            }
+        }
+        while (runningTaskCount.get() < maxDownloadTasks()) {
+            DownloadTask next = pickNextLocked();
+            if (next == null) {
+                break;
+            }
+            pendingTasks.remove(next);
+            final long workerToken = tokenSeq.incrementAndGet();
+            runTokens.put(next.id, workerToken);
+            runningIds.add(next.id);
+            runningTaskCount.incrementAndGet();
+            final DownloadTask target = next;
+            try {
+                pool.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        runTask(target, workerToken);
                     }
-                    return true;
+                });
+            } catch (Throwable th) {
+                runningIds.remove(target.id);
+                runTokens.remove(target.id);
+                if (runningTaskCount.get() > 0) {
+                    runningTaskCount.decrementAndGet();
                 }
-            }
-            if (!waited) {
-                waited = true;
-                LOG.i(TAG + "-queued:" + task.getDisplayName()
-                        + " running=" + runningTaskCount.get() + "/" + maxDownloadTasks());
-            }
-            synchronized (taskSlotLock) {
-                try {
-                    taskSlotLock.wait(1000L);
-                } catch (InterruptedException ignored) {
-                }
+                fail(target, readableError(th));
             }
         }
     }
 
-    private void releaseTaskSlot() {
-        synchronized (taskSlotLock) {
-            if (runningTaskCount.get() > 0) {
-                runningTaskCount.decrementAndGet();
+    /** 该任务当前是否仍由这个 worker 负责(没被暂停、也没被重新开始) */
+    private boolean isActive(DownloadTask task, long token) {
+        if (task == null || task.isDone() || task.status != DownloadTask.STATUS_RUNNING) {
+            return false;
+        }
+        Long current = runTokens.get(task.id);
+        return current != null && current.longValue() == token;
+    }
+
+    private void runTask(DownloadTask task, long workerToken) {
+        try {
+            if (isActive(task, workerToken)) {
+                download(task, workerToken);
             }
-            taskSlotLock.notifyAll();
+        } finally {
+            synchronized (schedulerLock) {
+                Long current = runTokens.get(task.id);
+                if (current != null && current.longValue() == workerToken) {
+                    runTokens.remove(task.id);
+                }
+                runningIds.remove(task.id);
+                if (runningTaskCount.get() > 0) {
+                    runningTaskCount.decrementAndGet();
+                }
+            }
+            DownloadStore.get().persist();
+            DownloadStore.get().notifyChanged();
+            synchronized (schedulerLock) {
+                //收尾期间被重新 start() 了：重新排进待调度队列
+                if (task.status == DownloadTask.STATUS_RUNNING && !task.isDone()
+                        && !pendingTasks.contains(task) && !runningIds.contains(task.id)) {
+                    pendingTasks.add(task);
+                }
+                dispatchLocked();
+            }
         }
     }
 
@@ -266,7 +318,12 @@ public class VideoDownloader {
         if (task == null || task.isDone()) {
             return;
         }
-        task.status = DownloadTask.STATUS_PAUSED;
+        synchronized (schedulerLock) {
+            task.status = DownloadTask.STATUS_PAUSED;
+            pendingTasks.remove(task);
+            //作废当前 worker 令牌：正在读流的 worker 会尽快退出并保留断点
+            runTokens.remove(task.id);
+        }
         DownloadStore.get().update(task);
     }
 
@@ -277,7 +334,7 @@ public class VideoDownloader {
         if (task == null) {
             return;
         }
-        task.status = DownloadTask.STATUS_PAUSED;
+        pause(task);
         DownloadStore.get().remove(task, deleteFile);
     }
 
@@ -299,8 +356,11 @@ public class VideoDownloader {
 
     // ==================== 下载实现 ====================
 
-    private void download(DownloadTask task) {
+    private void download(DownloadTask task, long token) {
         try {
+            if (!isActive(task, token)) {
+                return;
+            }
             //记住这次用的是不是"上次保存的地址"：进程被杀/放置太久后，直链常已过期
             String savedUrl = TextUtils.isEmpty(task.url) ? "" : task.url;
             if (TextUtils.isEmpty(task.url)) {
@@ -313,17 +373,16 @@ public class VideoDownloader {
                 //这里让后来的任务换一个名字，谁也不动谁的文件
                 task.filePath = avoidFilePathConflict(task, buildFilePath(task));
             }
-            runDownload(task);
-            if (task.status == DownloadTask.STATUS_ERROR && !TextUtils.isEmpty(savedUrl)) {
-                retryAfterResolve(task, savedUrl);
+            runDownload(task, token);
+            if (task.status == DownloadTask.STATUS_ERROR && !TextUtils.isEmpty(savedUrl)
+                    && isActive(task, token)) {
+                retryAfterResolve(task, savedUrl, token);
             }
         } catch (Throwable th) {
             LOG.i(TAG + "-error:" + th);
-            fail(task, readableError(th));
-        } finally {
-            runningIds.remove(task.id);
-            DownloadStore.get().persist();
-            DownloadStore.get().notifyChanged();
+            if (isActive(task, token)) {
+                fail(task, readableError(th));
+            }
         }
     }
 
@@ -345,12 +404,12 @@ public class VideoDownloader {
         }
     }
 
-    private void runDownload(DownloadTask task) throws Exception {
+    private void runDownload(DownloadTask task, long token) throws Exception {
         LOG.i(TAG + "-start:" + task.getDisplayName() + " -> " + task.url);
         if (task.url.contains(".m3u8")) {
-            downloadHls(task, null);
+            downloadHls(task, null, token);
         } else {
-            downloadFile(task, null);
+            downloadFile(task, null, token);
         }
     }
 
@@ -366,35 +425,44 @@ public class VideoDownloader {
      *     <li>换了新地址仍然失败且已有进度：清掉旧断点从头下。</li>
      * </ol>
      */
-    private void retryAfterResolve(DownloadTask task, String oldUrl) {
+    private void retryAfterResolve(DownloadTask task, String oldUrl, long token) {
         try {
+            if (!isActive(task, token)) {
+                return;
+            }
             String oldMessage = task.message;
             task.status = DownloadTask.STATUS_RUNNING;
             task.message = "";
             if (!resolvePlayUrl(task)) {
                 return;
             }
+            if (!isActive(task, token)) {
+                return;
+            }
             if (TextUtils.equals(oldUrl, task.url)) {
                 LOG.i(TAG + "-retry-same-url:" + task.getDisplayName());
-                runDownload(task);
+                runDownload(task, token);
                 return;
             }
             LOG.i(TAG + "-retry-new-url:" + task.getDisplayName());
-            runDownload(task);
-            if (task.status == DownloadTask.STATUS_ERROR && task.downloadedSize > 0) {
+            runDownload(task, token);
+            if (task.status == DownloadTask.STATUS_ERROR && task.downloadedSize > 0
+                    && isActive(task, token)) {
                 //换了新地址还是不行：把旧断点清掉从头下(等于用户手动"删除+重新下载")
                 LOG.i(TAG + "-retry-from-scratch:" + task.getDisplayName());
                 resetProgress(task);
                 task.status = DownloadTask.STATUS_RUNNING;
                 task.message = "";
                 DownloadStore.get().update(task);
-                runDownload(task);
+                runDownload(task, token);
             }
             if (task.status == DownloadTask.STATUS_ERROR && TextUtils.isEmpty(task.message)) {
                 fail(task, oldMessage);
             }
         } catch (Throwable th) {
-            fail(task, readableError(th));
+            if (isActive(task, token)) {
+                fail(task, readableError(th));
+            }
         }
     }
 
@@ -419,7 +487,10 @@ public class VideoDownloader {
     /**
      * 普通文件下载(支持 Range 断点续传)
      */
-    private void downloadFile(DownloadTask task, String playlistText) throws Exception {
+    private void downloadFile(DownloadTask task, String playlistText, long token) throws Exception {
+        if (!isActive(task, token)) {
+            return;
+        }
         File file = new File(task.filePath);
         if (file.exists() && task.downloadedSize <= 0) {
             task.downloadedSize = file.length();
@@ -433,10 +504,10 @@ public class VideoDownloader {
         boolean resume = task.downloadedSize > 0;
         if (resume && isParallelResumable(task, file)) {
             //上次是多连接分段下载：按各段记录的偏移继续下(分段文件不能当单连接的断点用)
-            if (downloadFileParallel(task, file, task.parallelTotal)) {
+            if (downloadFileParallel(task, file, task.parallelTotal, token)) {
                 return;
             }
-            if (task.status != DownloadTask.STATUS_RUNNING) {
+            if (!isActive(task, token)) {
                 //又暂停了：分段进度已保存在任务里(parallelOffsets)，文件保留，下次继续
                 return;
             }
@@ -461,10 +532,10 @@ public class VideoDownloader {
             //未续传：先探测服务端是否支持 Range，支持则直接走多连接分段下载(单连接常被限速)
             long parallelTotal = probeTotalSize(task);
             if (parallelTotal >= FILE_PARALLEL_MIN_SIZE) {
-                if (downloadFileParallel(task, file, parallelTotal)) {
+                if (downloadFileParallel(task, file, parallelTotal, token)) {
                     return;
                 }
-                if (task.status != DownloadTask.STATUS_RUNNING) {
+                if (!isActive(task, token)) {
                     //已暂停：保留分段进度与文件，下次继续
                     return;
                 }
@@ -486,7 +557,7 @@ public class VideoDownloader {
             String lowerType = contentType == null ? "" : contentType.toLowerCase();
             if (lowerType.contains("mpegurl")) {
                 String text = response.body() == null ? "" : response.body().string();
-                downloadHls(task, text);
+                downloadHls(task, text, token);
                 return;
             }
             if (response.code() != 200 && response.code() != 206) {
@@ -538,7 +609,7 @@ public class VideoDownloader {
                 long lastPersist = 0;
                 int len;
                 while ((len = in.read(buffer)) > 0) {
-                    if (task.status != DownloadTask.STATUS_RUNNING) {
+                    if (!isActive(task, token)) {
                         break;
                     }
                     out.write(buffer, 0, len);
@@ -560,7 +631,7 @@ public class VideoDownloader {
             }
             //暂停/结束时把已下进度落盘：下次按 Range 续传(不丢进度)
             DownloadStore.get().persist();
-            if (task.status == DownloadTask.STATUS_RUNNING) {
+            if (isActive(task, token)) {
                 task.status = DownloadTask.STATUS_DONE;
                 task.message = "";
                 if (task.totalSize <= 0) {
@@ -618,8 +689,8 @@ public class VideoDownloader {
      *
      * @return true 表示已完整下载完成；false 表示失败或被暂停(需由调用方判断)
      */
-    private boolean downloadFileParallel(final DownloadTask task, final File file, final long total) {
-        if (file == null || total <= 0) {
+    private boolean downloadFileParallel(final DownloadTask task, final File file, final long total, final long token) {
+        if (file == null || total <= 0 || !isActive(task, token)) {
             return false;
         }
         //续传时沿用上次的段数，保证段边界与已下数据一致
@@ -651,7 +722,9 @@ public class VideoDownloader {
             doneBytes += pos - start;
         }
         if (doneBytes >= total) {
-            finishParallel(task, total);
+            if (isActive(task, token)) {
+                finishParallel(task, total);
+            }
             return true;
         }
         task.parallelTotal = total;
@@ -689,7 +762,7 @@ public class VideoDownloader {
                 futures.add(partPool.submit(new java.util.concurrent.Callable<Boolean>() {
                     @Override
                     public Boolean call() {
-                        return downloadPart(task, file, index, start, end, next, progress, failed);
+                        return downloadPart(task, file, index, start, end, next, progress, failed, token);
                     }
                 }));
             }
@@ -708,7 +781,7 @@ public class VideoDownloader {
             task.downloadedSize = progress.get();
             DownloadStore.get().update(task);
             DownloadStore.get().persist();
-            if (task.status != DownloadTask.STATUS_RUNNING) {
+            if (!isActive(task, token)) {
                 //暂停：保留文件和各段偏移，下次从这里继续(进度不清零)
                 LOG.i(TAG + "-parallel-paused:" + task.getDisplayName()
                         + " downloaded=" + task.downloadedSize + "/" + total);
@@ -801,10 +874,11 @@ public class VideoDownloader {
     private boolean downloadPart(DownloadTask task, File file, int index, long start, long end,
                                  long[] next,
                                  java.util.concurrent.atomic.AtomicLong progress,
-                                 java.util.concurrent.atomic.AtomicBoolean failed) {
+                                 java.util.concurrent.atomic.AtomicBoolean failed,
+                                 long token) {
         long pos = next[index];
         int attempt = 0;
-        while (pos <= end && task.status == DownloadTask.STATUS_RUNNING && !failed.get()) {
+        while (pos <= end && isActive(task, token) && !failed.get()) {
             if (++attempt > PART_MAX_RETRY) {
                 break;
             }
@@ -832,7 +906,7 @@ public class VideoDownloader {
                 long lastPersist = 0;
                 int len;
                 while ((len = in.read(buffer)) > 0) {
-                    if (task.status != DownloadTask.STATUS_RUNNING || failed.get()) {
+                    if (!isActive(task, token) || failed.get()) {
                         return false;
                     }
                     //有些服务端会忽略结束位置，这里自己截断，避免越界写
@@ -867,7 +941,7 @@ public class VideoDownloader {
             }
         }
         boolean ok = pos > end;
-        if (!ok && task.status == DownloadTask.STATUS_RUNNING) {
+        if (!ok && isActive(task, token)) {
             failed.set(true);
         }
         return ok;
@@ -876,7 +950,10 @@ public class VideoDownloader {
     /**
      * HLS 下载：合并全部分片为一个 ts 文件
      */
-    private void downloadHls(DownloadTask task, String playlistText) throws Exception {
+    private void downloadHls(DownloadTask task, String playlistText, long token) throws Exception {
+        if (!isActive(task, token)) {
+            return;
+        }
         task.hls = true;
         String playlistUrl = task.url;
         String text = playlistText;
@@ -985,7 +1062,7 @@ public class VideoDownloader {
                     nextSegment++;
                 }
                 for (int i = startSegment; i < segments.size(); i++) {
-                    if (task.status != DownloadTask.STATUS_RUNNING) {
+                    if (!isActive(task, token)) {
                         break;
                     }
                     java.util.concurrent.Future<byte[]> future = pending.remove(i);
@@ -1034,7 +1111,7 @@ public class VideoDownloader {
         }
         //暂停/结束时把分片进度落盘：下次从这一片继续(不丢进度)
         DownloadStore.get().persist();
-        if (task.status == DownloadTask.STATUS_RUNNING) {
+        if (isActive(task, token)) {
             task.status = DownloadTask.STATUS_DONE;
             task.message = "";
             task.totalSize = task.downloadedSize;
@@ -1306,6 +1383,10 @@ public class VideoDownloader {
     }
 
     private void fail(DownloadTask task, String message) {
+        if (task != null && task.status != DownloadTask.STATUS_RUNNING) {
+            //任务已被暂停/删除/重新开始(旧worker收尾)：不能再把状态改成失败
+            return;
+        }
         task.status = DownloadTask.STATUS_ERROR;
         task.message = TextUtils.isEmpty(message) ? "下载失败" : message;
         LOG.i(TAG + "-fail:" + task.getDisplayName() + " " + task.message);

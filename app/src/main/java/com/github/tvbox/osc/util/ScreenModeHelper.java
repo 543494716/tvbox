@@ -1,10 +1,12 @@
 package com.github.tvbox.osc.util;
 
+import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 
+import com.github.tvbox.osc.base.App;
 import com.orhanobut.hawk.Hawk;
 
 /**
@@ -35,17 +37,36 @@ public class ScreenModeHelper {
     }
 
     /**
-     * 当前是否竖屏：优先取播放页临时覆盖，其次取设置项 HawkConfig.SCREEN_ORIENTATION。
+     * 当前是否竖屏：优先取播放页临时覆盖，其次取设置项 HawkConfig.SCREEN_ORIENTATION
+     * (设置项为"自动"时：手机竖屏、TV/盒子横屏)。
      */
     public static boolean isPortrait() {
         try {
             if (sPlayerOrientationOverride != 0) {
                 return sPlayerOrientationOverride == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT;
             }
-            return Hawk.get(HawkConfig.SCREEN_ORIENTATION, HawkConfig.SCREEN_ORIENTATION_LANDSCAPE)
-                    == HawkConfig.SCREEN_ORIENTATION_PORTRAIT;
+            return resolvePortrait(Hawk.get(HawkConfig.SCREEN_ORIENTATION, HawkConfig.SCREEN_ORIENTATION_DEFAULT));
         } catch (Throwable th) {
             // Hawk 未初始化等异常场景,回退到横屏(原有行为)
+            return false;
+        }
+    }
+
+    /**
+     * 把屏幕方向设置值换算成当前是否为竖屏。
+     * 自动模式按设备类型判断：手机/平板 → 竖屏，TV/盒子 → 横屏。
+     */
+    private static boolean resolvePortrait(int mode) {
+        if (mode == HawkConfig.SCREEN_ORIENTATION_PORTRAIT) {
+            return true;
+        }
+        if (mode == HawkConfig.SCREEN_ORIENTATION_LANDSCAPE) {
+            return false;
+        }
+        try {
+            Context context = App.getInstance();
+            return context != null && !ScreenUtils.isTv(context);
+        } catch (Throwable th) {
             return false;
         }
     }
@@ -92,8 +113,7 @@ public class ScreenModeHelper {
      */
     public static boolean isSettingPortrait() {
         try {
-            return Hawk.get(HawkConfig.SCREEN_ORIENTATION, HawkConfig.SCREEN_ORIENTATION_LANDSCAPE)
-                    == HawkConfig.SCREEN_ORIENTATION_PORTRAIT;
+            return resolvePortrait(Hawk.get(HawkConfig.SCREEN_ORIENTATION, HawkConfig.SCREEN_ORIENTATION_DEFAULT));
         } catch (Throwable th) {
             return false;
         }

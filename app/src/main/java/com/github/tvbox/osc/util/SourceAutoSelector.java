@@ -107,6 +107,58 @@ public class SourceAutoSelector {
     }
 
     /**
+     * 仅异步探测点播源；回调返回 Result 中的点播字段。
+     * 供首页启动使用：点播源探测完成后即可显示首页，不必等待直播源。
+     */
+    public static void bootstrapVodAsync(final Callback callback) {
+        bootstrapTypeAsync(SourceItem.TYPE_VOD, callback);
+    }
+
+    /**
+     * 仅异步探测直播源，供后台静默执行(不阻塞首页、不弹出提示)。
+     */
+    public static void bootstrapLiveAsync(final Callback callback) {
+        bootstrapTypeAsync(SourceItem.TYPE_LIVE, callback);
+    }
+
+    private static void bootstrapTypeAsync(final int type, final Callback callback) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final Result result = new Result();
+                try {
+                    Selection selection = resolve(type);
+                    if (selection != null) {
+                        if (type == SourceItem.TYPE_VOD) {
+                            result.vodUrl = selection.url;
+                            result.vodName = selection.name;
+                            result.vodAvailable = selection.available;
+                            result.vodSwitched = selection.switched;
+                            result.vodFirstBoot = selection.firstBoot;
+                        } else {
+                            result.liveUrl = selection.url;
+                            result.liveName = selection.name;
+                            result.liveAvailable = selection.available;
+                            result.liveSwitched = selection.switched;
+                            result.liveFirstBoot = selection.firstBoot;
+                        }
+                    }
+                } catch (Throwable th) {
+                    LOG.i("echo-source-bootstrap-error:" + th.getMessage());
+                }
+                post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (callback != null) {
+                            callback.onDone(result);
+                        }
+                    }
+                });
+            }
+        }, "source-auto-selector-" + (type == SourceItem.TYPE_VOD ? "vod" : "live")).start();
+    }
+
+    /**
      * 同步执行自动选源。点播与直播分别用独立线程探测，二者互不阻塞。
      */
     public static Result bootstrap() {

@@ -373,6 +373,8 @@ public class HomeActivity extends BaseActivity {
     /** 启动自动选源/故障切换是否已完成 */
     private boolean sourceBootstrapDone = false;
     private boolean sourceBootstrapRunning = false;
+    /** 直播源后台静默探测是否已触发 */
+    private boolean liveBootstrapStarted = false;
 
     private void initData() {
         //首次安装默认"饭太硬/游魂"，之后优先上次成功/手动选择的源；不可用则按内置列表顺序自动切换
@@ -383,7 +385,20 @@ public class HomeActivity extends BaseActivity {
             sourceBootstrapRunning = true;
             showLoading();
             tvNameAnimation();
-            com.github.tvbox.osc.util.SourceAutoSelector.bootstrapAsync(
+            //直播源在后台静默探测/切换，不阻塞首页显示，也不提示结果
+            if (!liveBootstrapStarted) {
+                liveBootstrapStarted = true;
+                com.github.tvbox.osc.util.SourceAutoSelector.bootstrapLiveAsync(
+                        new com.github.tvbox.osc.util.SourceAutoSelector.Callback() {
+                            @Override
+                            public void onDone(com.github.tvbox.osc.util.SourceAutoSelector.Result result) {
+                                LOG.i("echo-live-bootstrap-done: available=" + (result != null && result.liveAvailable)
+                                        + " name=" + (result != null ? result.liveName : ""));
+                            }
+                        });
+            }
+            //点播源探测完成即可进入首页
+            com.github.tvbox.osc.util.SourceAutoSelector.bootstrapVodAsync(
                     new com.github.tvbox.osc.util.SourceAutoSelector.Callback() {
                         @Override
                         public void onDone(com.github.tvbox.osc.util.SourceAutoSelector.Result result) {
@@ -394,14 +409,8 @@ public class HomeActivity extends BaseActivity {
                                 if (result.vodAvailable && result.vodSwitched) {
                                     tip.append("点播源不可用，已自动切换为：").append(result.vodName).append("\n");
                                 }
-                                if (result.liveAvailable && result.liveSwitched) {
-                                    tip.append("直播源不可用，已自动切换为：").append(result.liveName).append("\n");
-                                }
                                 if (!result.vodAvailable) {
                                     tip.append("未检测到可用点播源，请检查网络\n");
-                                }
-                                if (!result.liveAvailable) {
-                                    tip.append("未检测到可用直播源，请检查网络\n");
                                 }
                                 if (tip.length() > 0) {
                                     Toast.makeText(mContext, tip.toString().trim(), Toast.LENGTH_LONG).show();

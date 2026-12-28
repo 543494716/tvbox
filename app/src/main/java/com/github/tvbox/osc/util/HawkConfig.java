@@ -63,8 +63,10 @@ public class HawkConfig {
     public static final String LIVE_API_URL = "live_api_url";
     public static final String M3U8_PURIFY = "m3u8_purify";
     public static final String AUTO_SWITCH_LINE = "auto_switch_line";
-    /** 点播播放时自动把该集缓存到下载目录(下次点播直接播本地文件) */
+    /** 点播缓存开关：播放时边播边把看过的数据缓存到本地(下次直接播缓存，不额外下载) */
     public static final String AUTO_CACHE_ON_PLAY = "auto_cache_on_play";
+    /** 点播缓存保留集数(默认10)：超出后自动删最旧的整集缓存 */
+    public static final String VOD_CACHE_KEEP_EPISODES = "vod_cache_keep_episodes";
     /** 每个下载任务的并发连接数(1~8，默认4)：很多服务端按连接限速，多连接能成倍提速 */
     public static final String DOWNLOAD_CONCURRENCY = "download_concurrency";
     /** 同时下载的任务数(1~5，默认2)：同时下几集 */

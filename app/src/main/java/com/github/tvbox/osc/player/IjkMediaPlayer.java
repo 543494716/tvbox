@@ -11,6 +11,7 @@ import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.MD5;
+import com.github.tvbox.osc.util.cache.VodCacheManager;
 import com.orhanobut.hawk.Hawk;
 
 import java.io.File;
@@ -32,6 +33,12 @@ public class IjkMediaPlayer extends IjkPlayer {
 
     private IJKCode codec = null;
     protected String currentPlayPath;
+    /** 当前播放这一集的点播缓存 key(由 PlayFragment 设置；null=不缓存) */
+    private static String sCacheKey = null;
+
+    public static void setPlayCacheKey(String key) {
+        sCacheKey = key;
+    }
     /** HDR 推断结果缓存(按播放地址缓存，避免每秒轮询时重复解析轨道信息) */
     private String cachedHdrInfo;
     private String cachedHdrInfoPath;
@@ -65,8 +72,6 @@ public class IjkMediaPlayer extends IjkPlayer {
                 }
             }
         }
-        mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-fps", 30);
-
         // 设置视频流格式
 //        mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_PLAYER, "overlay-format", tv.danmaku.ijk.media.player.IjkMediaPlayer.SDL_FCC_RV32);
 
@@ -85,8 +90,8 @@ public class IjkMediaPlayer extends IjkPlayer {
         }else{
             LOG.i("echo-type-点播");
             // 降低延迟
-            mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max_cached_duration", 3000);
-            mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "infbuf", 0);
+            mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max_cached_duration", 30000);
+            mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "infbuf", 1);
             mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_CODEC, "threads", "2");
         }
 //        mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_PLAYER, "sync-av-start", 1);//强制音画同步
@@ -98,6 +103,7 @@ public class IjkMediaPlayer extends IjkPlayer {
         cachedHdrInfo = null;
         cachedHdrInfoPath = null;
         com.github.tvbox.osc.util.HdrHelper.setCurrentHdr("");
+        boolean pointCache = Hawk.get(HawkConfig.AUTO_CACHE_ON_PLAY, true) && !TextUtils.isEmpty(sCacheKey);
         try {
             switch (getStreamType(path)) {
                 case RTSP_UDP_RTP:
@@ -109,19 +115,20 @@ public class IjkMediaPlayer extends IjkPlayer {
                     break;
 
                 case CACHE_VIDEO:
-                    if (Hawk.get(HawkConfig.IJK_CACHE_PLAY, false)) {
-                        String cachePath = FileUtils.getCachePath() + "/ijkcaches/";
-                        File cacheFile = new File(cachePath);
-                        if (!cacheFile.exists()) cacheFile.mkdirs();
-                        String tmpMd5 = MD5.string2MD5(path);
-                        String cacheFilePath = cachePath + tmpMd5 + ".file";
-                        String cacheMapPath = cachePath + tmpMd5 + ".map";
+                    if (pointCache || Hawk.get(HawkConfig.IJK_CACHE_PLAY, false)) {
+                        //点播缓存命中：按"这一集"的 key 存 ijkio 缓存文件；否则用地址 md5
+                        String cacheKey = pointCache ? sCacheKey : MD5.string2MD5(path);
+                        File dir = VodCacheManager.ijkIoDir();
+                        String base = new File(dir, cacheKey).getAbsolutePath();
+                        String cacheFilePath = base + ".file";
+                        String cacheMapPath = base + ".map";
 
                         mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "cache_file_path", cacheFilePath);
                         mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "cache_map_path", cacheMapPath);
                         mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "parse_cache_map", 1);
                         mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "auto_save_map", 1);
-                        mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "cache_max_capacity", 60 * 1024 * 1024);
+                        mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "cache_max_capacity",
+                                pointCache ? (1024 * 1024 * 1024) : (60 * 1024 * 1024));
                         path = "ijkio:cache:ffio:" + path;
                     }
                     break;
@@ -132,6 +139,9 @@ public class IjkMediaPlayer extends IjkPlayer {
                         URI uri = new URI(path);
                         String host = uri.getHost();
                         if(ITV_TARGET_DOMAIN.equalsIgnoreCase(host))path = ControlManager.get().getAddress(true) + "proxy?go=live&type=m3u8&url="+ URLEncoder.encode(path,"UTF-8");
+                    } else if (pointCache) {
+                        //点播 + 开启点播缓存：走本机代理，边下发边把 m3u8/分片缓存到本地
+                        path = buildCacheProxyUrl(path, headers);
                     }
                     break;
 
@@ -150,6 +160,54 @@ public class IjkMediaPlayer extends IjkPlayer {
     /**
      * 解析 URL
      */
+    /** 点播缓存：把 m3u8 地址换成走本机代理的缓存地址(带上请求头) */
+    private String buildCacheProxyUrl(String url, Map<String, String> headers) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append(ControlManager.get().getAddress(true))
+                    .append("proxy?go=live&type=m3u8&cacheKey=")
+                    .append(URLEncoder.encode(sCacheKey, "UTF-8"));
+            String hq = headerQuery(headers);
+            if (!TextUtils.isEmpty(hq)) {
+                sb.append(hq);
+            }
+            sb.append("&url=").append(URLEncoder.encode(url, "UTF-8"));
+            return sb.toString();
+        } catch (Throwable th) {
+            th.printStackTrace();
+            return url;
+        }
+    }
+
+    private static String headerQuery(Map<String, String> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        appendH(sb, headers, "User-Agent", "ua");
+        appendH(sb, headers, "Referer", "referer");
+        appendH(sb, headers, "Origin", "origin");
+        appendH(sb, headers, "Cookie", "cookie");
+        return sb.toString();
+    }
+
+    private static void appendH(StringBuilder sb, Map<String, String> headers, String from, String to) {
+        String v = null;
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(from)) {
+                v = e.getValue();
+                break;
+            }
+        }
+        if (TextUtils.isEmpty(v)) {
+            return;
+        }
+        try {
+            sb.append("&").append(to).append("=").append(URLEncoder.encode(v, "UTF-8"));
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static final int RTSP_UDP_RTP = 1;
     private static final int CACHE_VIDEO = 2;
     private static final int M3U8 = 3;
@@ -165,10 +223,12 @@ public class IjkMediaPlayer extends IjkPlayer {
             return RTSP_UDP_RTP;
         }
         String cleanUrl = path.split("\\?")[0];
-        if (cleanUrl.endsWith(".m3u8")) {
+        String cleanLower = cleanUrl.toLowerCase();
+        if (cleanLower.endsWith(".m3u8") || lowerPath.contains(".m3u8")
+                || lowerPath.contains("type=m3u8") || lowerPath.contains("format=m3u8")) {
             return M3U8;
         }
-        if (cleanUrl.endsWith(".mp4") || cleanUrl.endsWith(".mkv") || cleanUrl.endsWith(".avi")) {
+        if (cleanLower.endsWith(".mp4") || cleanLower.endsWith(".mkv") || cleanLower.endsWith(".avi")) {
             return CACHE_VIDEO;
         }
         return OTHER;

@@ -36,6 +36,10 @@ public class DownloadTask implements Serializable {
     public String headerJson = "";
     /** 本地文件路径 */
     public String filePath = "";
+    /** 封面图地址(下载页按剧集分组时显示) */
+    public String cover = "";
+    /** 详情页影视 id(用于从下载页点某一集回到详情页直接播放) */
+    public String vodId = "";
     /** 失败原因 */
     public String message = "";
     /** 总大小(未知为 0) */
@@ -59,6 +63,10 @@ public class DownloadTask implements Serializable {
      * 切回去时再接着下；用户在下载页手动添加的任务不受影响。
      */
     public boolean autoCache;
+    /** 下载失败后自动改为"点播缓存"方式缓存该集(下载转点播缓存) */
+    public boolean fallbackVodCache;
+    /** 是否已经尝试过"解析/嗅探拿直链"(避免失败后无限重试) */
+    public boolean sniffTried;
     public long createTime = System.currentTimeMillis();
 
     public String getDisplayName() {

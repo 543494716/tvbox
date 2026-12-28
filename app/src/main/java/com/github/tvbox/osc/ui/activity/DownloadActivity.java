@@ -15,8 +15,11 @@ import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.bean.DownloadTask;
-import com.github.tvbox.osc.ui.adapter.DownloadAdapter;
+import com.github.tvbox.osc.bean.DramaGroupItem;
+import com.github.tvbox.osc.ui.adapter.DramaAdapter;
+import com.github.tvbox.osc.ui.dialog.EpisodePickDialog;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
+import com.github.tvbox.osc.util.cache.VodCacheManager;
 import com.github.tvbox.osc.util.download.DownloadStore;
 import com.github.tvbox.osc.util.download.VideoDownloader;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
@@ -24,29 +27,29 @@ import com.owen.tvrecyclerview.widget.V7LinearLayoutManager;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 /**
- * 下载管理：查看进度、播放、暂停/继续、删除；长按可进入多选批量操作。
+ * 下载管理：分「点播缓存」「下载缓存」两个界面；每个界面按剧集分组(一部剧一行)，
+ * 点某部剧列出"已缓存/已下载"的集，点某一集直接播放(尽量回到详情页并自动播放、带弹幕)。
  */
 public class DownloadActivity extends BaseActivity implements DownloadStore.OnChangedListener {
 
-    private static final int ACTION_PLAY = 0;
-    private static final int ACTION_START = 1;
-    private static final int ACTION_PAUSE = 2;
-    private static final int ACTION_DELETE_FILE = 3;
-    private static final int ACTION_REMOVE = 4;
+    private static final int[] KEEP_OPTIONS = {5, 10, 15, 20, 30};
 
-    private DownloadAdapter adapter;
+    private DramaAdapter adapter;
     private TextView tvEmpty;
-    private View llSelection;
-    private TextView tvSelected;
+    private TextView btnTabCache;
+    private TextView btnTabDownload;
+    private TextView btnCacheKeep;
+    private View btnStartAll;
+    private View btnPauseAll;
+    private View btnClearDone;
 
-    /** 多选模式 */
-    private boolean selectionMode = false;
-    private final Set<String> selectedIds = new LinkedHashSet<>();
+    /** true=点播缓存界面；false=下载缓存界面 */
+    private boolean cacheTab = true;
 
     @Override
     protected int getLayoutResID() {
@@ -55,132 +58,92 @@ public class DownloadActivity extends BaseActivity implements DownloadStore.OnCh
 
     @Override
     protected void init() {
-        adapter = new DownloadAdapter();
+        adapter = new DramaAdapter();
         TvRecyclerView listView = findViewById(R.id.mDownloadList);
         listView.setLayoutManager(new V7LinearLayoutManager(mContext, 1, false));
         listView.setAdapter(adapter);
         adapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
             @Override
             public void onItemClick(BaseQuickAdapter baseQuickAdapter, View view, int position) {
-                DownloadTask task = taskAt(position);
-                if (task == null) {
+                if (position < 0 || position >= adapter.getData().size()) {
                     return;
                 }
-                if (selectionMode) {
-                    toggleSelection(task);
-                } else {
-                    showTaskMenu(task);
-                }
+                showEpisodePicker(adapter.getData().get(position));
             }
         });
         adapter.setOnItemLongClickListener(new BaseQuickAdapter.OnItemLongClickListener() {
             @Override
             public boolean onItemLongClick(BaseQuickAdapter baseQuickAdapter, View view, int position) {
-                DownloadTask task = taskAt(position);
-                if (task == null) {
+                if (position < 0 || position >= adapter.getData().size()) {
                     return false;
                 }
-                if (!selectionMode) {
-                    enterSelection(task);
-                } else {
-                    toggleSelection(task);
-                }
+                showCardMenu(adapter.getData().get(position));
                 return true;
             }
         });
 
         tvEmpty = findViewById(R.id.tvDownloadEmpty);
-        llSelection = findViewById(R.id.llDownloadSelection);
-        tvSelected = findViewById(R.id.tvDownloadSelected);
+        btnTabCache = findViewById(R.id.btnTabCache);
+        btnTabDownload = findViewById(R.id.btnTabDownload);
+        btnCacheKeep = findViewById(R.id.btnCacheKeep);
+        btnStartAll = findViewById(R.id.btnDownloadStartAll);
+        btnPauseAll = findViewById(R.id.btnDownloadPauseAll);
+        btnClearDone = findViewById(R.id.btnDownloadClearDone);
         TextView tvDir = findViewById(R.id.tvDownloadDir);
-        tvDir.setText("保存目录：" + DownloadStore.getDownloadDir().getAbsolutePath()
-                + "（点确定键操作，长按可多选）");
 
         findViewById(R.id.btnDownloadBack).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
-                if (selectionMode) {
-                    exitSelection();
-                } else {
-                    finish();
-                }
+                finish();
             }
         });
-        findViewById(R.id.btnDownloadStartAll).setOnClickListener(new View.OnClickListener() {
+        btnTabCache.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                FastClickCheckUtil.check(v);
+                switchTab(true);
+            }
+        });
+        btnTabDownload.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                FastClickCheckUtil.check(v);
+                switchTab(false);
+            }
+        });
+        btnCacheKeep.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                FastClickCheckUtil.check(v);
+                cycleKeepCount();
+            }
+        });
+        btnStartAll.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
                 VideoDownloader.get().startAll();
             }
         });
-        findViewById(R.id.btnDownloadPauseAll).setOnClickListener(new View.OnClickListener() {
+        btnPauseAll.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
                 VideoDownloader.get().pauseAll();
             }
         });
-        findViewById(R.id.btnDownloadClearDone).setOnClickListener(new View.OnClickListener() {
+        btnClearDone.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
-                DownloadStore.get().clearFinished();
+                confirmDeleteAll();
             }
         });
 
-        //多选操作
-        findViewById(R.id.btnDownloadSelectAllItems).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                FastClickCheckUtil.check(v);
-                selectAllItems();
-            }
-        });
-        findViewById(R.id.btnDownloadSelectInverseItems).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                FastClickCheckUtil.check(v);
-                inverseSelection();
-            }
-        });
-        findViewById(R.id.btnDownloadBatchStart).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                FastClickCheckUtil.check(v);
-                for (DownloadTask task : selectedTasks()) {
-                    if (task.canStart()) {
-                        VideoDownloader.get().start(task);
-                    }
-                }
-            }
-        });
-        findViewById(R.id.btnDownloadBatchPause).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                FastClickCheckUtil.check(v);
-                for (DownloadTask task : selectedTasks()) {
-                    if (task.isRunning()) {
-                        VideoDownloader.get().pause(task);
-                    }
-                }
-            }
-        });
-        findViewById(R.id.btnDownloadBatchDelete).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                FastClickCheckUtil.check(v);
-                confirmBatchDelete();
-            }
-        });
-        findViewById(R.id.btnDownloadExitSelect).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                FastClickCheckUtil.check(v);
-                exitSelection();
-            }
-        });
-
+        tvDir.setText("点播缓存：播放时自动生成，点剧集查看已缓存的集；下载缓存：保存目录 "
+                + DownloadStore.getDownloadDir().getAbsolutePath());
+        updateTabUi();
         refresh();
     }
 
@@ -202,248 +165,267 @@ public class DownloadActivity extends BaseActivity implements DownloadStore.OnCh
         refresh();
     }
 
-    @Override
-    public void onBackPressed() {
-        if (selectionMode) {
-            exitSelection();
+    private void switchTab(boolean cache) {
+        if (cacheTab == cache) {
             return;
         }
-        super.onBackPressed();
+        cacheTab = cache;
+        updateTabUi();
+        refresh();
     }
 
-    // ==================== 列表刷新 ====================
-
-    private void refresh() {
-        List<DownloadTask> tasks = DownloadStore.get().getTasks();
-        adapter.setSelectionState(selectionMode, selectedIds);
-        if (sameTasks(tasks)) {
-            for (int i = 0; i < tasks.size(); i++) {
-                adapter.notifyItemChanged(i);
-            }
-        } else {
-            adapter.setNewData(tasks);
+    private void updateTabUi() {
+        int active = mContext.getResources().getColor(R.color.color_02F8E1);
+        int normal = android.graphics.Color.WHITE;
+        btnTabCache.setTextColor(cacheTab ? active : normal);
+        btnTabDownload.setTextColor(cacheTab ? normal : active);
+        btnCacheKeep.setVisibility(cacheTab ? View.VISIBLE : View.GONE);
+        btnStartAll.setVisibility(cacheTab ? View.GONE : View.VISIBLE);
+        btnPauseAll.setVisibility(cacheTab ? View.GONE : View.VISIBLE);
+        //全部删除 两个界面都显示：下载缓存=删全部下载，点播缓存=清全部缓存
+        btnClearDone.setVisibility(View.VISIBLE);
+        if (cacheTab) {
+            btnCacheKeep.setText("保留 " + VodCacheManager.get().getKeepCount() + " 集");
         }
-        tvEmpty.setVisibility(tasks.isEmpty() ? View.VISIBLE : View.GONE);
-        updateSelectionUi();
     }
 
-    /**
-     * 任务顺序/数量是否一致：一致时只刷新进度，避免列表跳动、遥控焦点丢失
-     */
-    private boolean sameTasks(List<DownloadTask> tasks) {
-        List<DownloadTask> current = adapter.getData();
-        if (current.size() != tasks.size()) {
-            return false;
-        }
-        for (int i = 0; i < tasks.size(); i++) {
-            if (!TextUtils.equals(current.get(i).id, tasks.get(i).id)) {
-                return false;
+    private void cycleKeepCount() {
+        int current = VodCacheManager.get().getKeepCount();
+        int next = KEEP_OPTIONS[0];
+        for (int option : KEEP_OPTIONS) {
+            if (option > current) {
+                next = option;
+                break;
             }
         }
-        return true;
-    }
-
-    private DownloadTask taskAt(int position) {
-        if (position < 0 || position >= adapter.getData().size()) {
-            return null;
-        }
-        return adapter.getData().get(position);
-    }
-
-    // ==================== 多选 ====================
-
-    private void enterSelection(DownloadTask task) {
-        selectionMode = true;
-        selectedIds.clear();
-        if (task != null) {
-            selectedIds.add(task.id);
-        }
+        VodCacheManager.get().setKeepCount(next);
+        VodCacheManager.get().prune();
+        btnCacheKeep.setText("保留 " + next + " 集");
+        Toast.makeText(mContext, "点播缓存保留 " + next + " 集(超出自动删最旧)", Toast.LENGTH_SHORT).show();
         refresh();
     }
 
-    private void exitSelection() {
-        selectionMode = false;
-        selectedIds.clear();
-        refresh();
-    }
-
-    private void toggleSelection(DownloadTask task) {
-        if (task == null) {
-            return;
-        }
-        if (selectedIds.contains(task.id)) {
-            selectedIds.remove(task.id);
-        } else {
-            selectedIds.add(task.id);
-        }
-        refresh();
-    }
-
-    private void selectAllItems() {
-        selectedIds.clear();
-        for (DownloadTask task : DownloadStore.get().getTasks()) {
-            selectedIds.add(task.id);
-        }
-        refresh();
-    }
-
-    private void inverseSelection() {
-        Set<String> inverse = new LinkedHashSet<>();
-        for (DownloadTask task : DownloadStore.get().getTasks()) {
-            if (!selectedIds.contains(task.id)) {
-                inverse.add(task.id);
-            }
-        }
-        selectedIds.clear();
-        selectedIds.addAll(inverse);
-        refresh();
-    }
-
-    private List<DownloadTask> selectedTasks() {
-        List<DownloadTask> result = new ArrayList<>();
-        for (DownloadTask task : DownloadStore.get().getTasks()) {
-            if (selectedIds.contains(task.id)) {
-                result.add(task);
-            }
-        }
-        return result;
-    }
-
-    private void updateSelectionUi() {
-        if (llSelection == null) {
-            return;
-        }
-        llSelection.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
-        if (selectionMode && tvSelected != null) {
-            tvSelected.setText("已选 " + selectedIds.size() + " 项");
-        }
-    }
-
-    private void confirmBatchDelete() {
-        final List<DownloadTask> tasks = selectedTasks();
-        if (tasks.isEmpty()) {
-            Toast.makeText(mContext, "请先勾选要删除的任务", Toast.LENGTH_SHORT).show();
-            return;
-        }
+    /** 全部删除：下载界面删全部下载任务(含文件)；点播缓存界面清空全部缓存。均先确认。 */
+    private void confirmDeleteAll() {
+        final boolean cache = cacheTab;
+        String msg = cache ? "确定清空全部点播缓存吗？（不影响手动下载）" : "确定删除全部下载任务及其文件吗？";
         new AlertDialog.Builder(mContext)
-                .setTitle("删除下载")
-                .setMessage("确定删除选中的 " + tasks.size() + " 个任务吗？\n对应的本地文件也会一并删除。")
+                .setTitle("全部删除")
+                .setMessage(msg)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("删除", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
-                        for (DownloadTask task : tasks) {
-                            VideoDownloader.get().remove(task, true);
+                        if (cache) {
+                            VodCacheManager.get().clear();
+                        } else {
+                            java.util.List<DownloadTask> tasks = new java.util.ArrayList<>(DownloadStore.get().getTasks());
+                            for (DownloadTask t : tasks) {
+                                VideoDownloader.get().remove(t, true);
+                            }
                         }
-                        exitSelection();
-                        Toast.makeText(mContext, "已删除 " + tasks.size() + " 个任务", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(mContext, cache ? "已清空点播缓存" : "已删除全部下载", Toast.LENGTH_SHORT).show();
+                        refresh();
                     }
                 })
                 .show();
     }
 
-    // ==================== 单任务操作 ====================
+    private void refresh() {
+        List<DramaGroupItem> groups = cacheTab ? buildCacheGroups() : buildDownloadGroups();
+        adapter.setNewData(groups);
+        tvEmpty.setText(cacheTab ? "暂无点播缓存" : "暂无下载");
+        tvEmpty.setVisibility(groups.isEmpty() ? View.VISIBLE : View.GONE);
+        updateTabUi();
+    }
 
-    private void showTaskMenu(final DownloadTask task) {
-        final List<String> actions = new ArrayList<>();
-        final List<Integer> codes = new ArrayList<>();
-        if (task.isDone()) {
-            actions.add("播放");
-            codes.add(ACTION_PLAY);
+    private List<DramaGroupItem> buildCacheGroups() {
+        List<DramaGroupItem> result = new ArrayList<>();
+        for (VodCacheManager.Group group : VodCacheManager.get().getGroups()) {
+            DramaGroupItem item = new DramaGroupItem();
+            item.title = group.title;
+            item.cover = group.cover;
+            item.downloadTab = false;
+            for (VodCacheManager.Entry e : group.episodes) {
+                DramaGroupItem.EpisodeItem ep = new DramaGroupItem.EpisodeItem();
+                ep.name = e.episode;
+                ep.title = e.title;
+                ep.cover = e.cover;
+                ep.sourceKey = e.sourceKey;
+                ep.playFlag = e.playFlag;
+                ep.vodId = e.vodId;
+                ep.downloadTab = false;
+                ep.entry = e;
+                ep.progress = 100;
+                item.episodes.add(ep);
+            }
+            item.episodeCount = item.episodes.size();
+            result.add(item);
         }
-        if (task.isRunning()) {
-            actions.add("暂停");
-            codes.add(ACTION_PAUSE);
+        return result;
+    }
+
+    private List<DramaGroupItem> buildDownloadGroups() {
+        Map<String, DramaGroupItem> map = new LinkedHashMap<>();
+        for (DownloadTask task : DownloadStore.get().getTasks()) {
+            if (task == null) {
+                continue;
+            }
+            String title = TextUtils.isEmpty(task.title) ? "未命名" : task.title;
+            DramaGroupItem group = map.get(title);
+            if (group == null) {
+                group = new DramaGroupItem();
+                group.title = title;
+                group.cover = task.cover;
+                group.sourceKey = task.sourceKey;
+                group.vodId = task.vodId;
+                group.downloadTab = true;
+                map.put(title, group);
+            }
+            if (TextUtils.isEmpty(group.cover) && !TextUtils.isEmpty(task.cover)) {
+                group.cover = task.cover;
+            }
+            DramaGroupItem.EpisodeItem ep = new DramaGroupItem.EpisodeItem();
+            ep.name = task.episode;
+            ep.title = title;
+            ep.cover = task.cover;
+            ep.sourceKey = task.sourceKey;
+            ep.playFlag = task.playFlag;
+            ep.vodId = task.vodId;
+            ep.downloadTab = true;
+            ep.task = task;
+            ep.status = task.status;
+            ep.progress = task.getProgress();
+            ep.sizeText = task.getSizeText();
+            group.episodes.add(ep);
+            if (task.isRunning()) {
+                group.downloading = true;
+                group.progress = Math.max(group.progress, task.getProgress());
+            }
+        }
+        for (DramaGroupItem group : map.values()) {
+            group.episodeCount = group.episodes.size();
+        }
+        return new ArrayList<>(map.values());
+    }
+
+    /** 长按剧集卡片：对"这一部剧的全部集"批量操作(暂停/开始/删除) */
+    private void showCardMenu(final DramaGroupItem group) {
+        if (group == null) {
+            return;
+        }
+        final java.util.List<String> actions = new java.util.ArrayList<>();
+        final java.util.List<Integer> codes = new java.util.ArrayList<>();
+        if (group.downloadTab) {
+            boolean anyRunning = false;
+            boolean anyStartable = false;
+            for (DramaGroupItem.EpisodeItem ep : group.episodes) {
+                if (ep.task == null) continue;
+                if (ep.task.isRunning()) anyRunning = true;
+                if (ep.task.canStart()) anyStartable = true;
+            }
+            if (anyRunning) {
+                actions.add("暂停本剧下载");
+                codes.add(1);
+            }
+            if (anyStartable) {
+                actions.add("开始/继续下载本剧");
+                codes.add(2);
+            }
+            actions.add("删除本剧下载（含文件）");
+            codes.add(3);
         } else {
-            actions.add(task.status == DownloadTask.STATUS_ERROR ? "重新下载" : "开始/继续下载");
-            codes.add(ACTION_START);
+            actions.add("删除本剧全部点播缓存");
+            codes.add(3);
         }
-        actions.add("删除(含文件)");
-        codes.add(ACTION_DELETE_FILE);
-        actions.add("仅移除任务");
-        codes.add(ACTION_REMOVE);
-
-        //完整文件名(含集数)放自定义标题里：系统标题只有一行会把长名字截成"…"，
-        //这里允许换行显示(最多 4 行)；
-        //注意：本弹窗是"浅底深字"的系统样式，标题色必须跟随主题，
-        //不能硬写项目里那个白色 dialog_text_primary(否则白底白字，看起来像没有标题)
-        TextView menuTitle = new TextView(mContext);
-        menuTitle.setText(task.getDisplayName());
-        menuTitle.setTextColor(themeTextColor());
-        menuTitle.setMaxLines(4);
-        int paddingHorizontal = me.jessyan.autosize.utils.AutoSizeUtils.mm2px(mContext, 30);
-        menuTitle.setPadding(paddingHorizontal,
-                me.jessyan.autosize.utils.AutoSizeUtils.mm2px(mContext, 20),
-                paddingHorizontal, 0);
-        com.github.tvbox.osc.util.TextSizeHelper.apply(menuTitle, R.dimen.ts_26);
-
+        actions.add("取消");
+        codes.add(0);
         new AlertDialog.Builder(mContext)
-                .setCustomTitle(menuTitle)
+                .setTitle(group.title)
                 .setItems(actions.toArray(new String[0]), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         if (which < 0 || which >= codes.size()) {
                             return;
                         }
-                        handleAction(codes.get(which), task);
+                        int code = codes.get(which);
+                        if (code == 1) {
+                            for (DramaGroupItem.EpisodeItem ep : group.episodes) {
+                                if (ep.task != null && ep.task.isRunning()) {
+                                    VideoDownloader.get().pause(ep.task);
+                                }
+                            }
+                            Toast.makeText(mContext, "已暂停本剧下载", Toast.LENGTH_SHORT).show();
+                        } else if (code == 2) {
+                            for (DramaGroupItem.EpisodeItem ep : group.episodes) {
+                                if (ep.task != null && ep.task.canStart()) {
+                                    VideoDownloader.get().start(ep.task);
+                                }
+                            }
+                            Toast.makeText(mContext, "已开始本剧下载", Toast.LENGTH_SHORT).show();
+                        } else if (code == 3) {
+                            for (DramaGroupItem.EpisodeItem ep : group.episodes) {
+                                if (group.downloadTab) {
+                                    if (ep.task != null) {
+                                        VideoDownloader.get().remove(ep.task, true);
+                                    }
+                                } else {
+                                    if (ep.entry != null) {
+                                        VodCacheManager.get().removeEntry(ep.entry);
+                                    }
+                                }
+                            }
+                            Toast.makeText(mContext,
+                                    group.downloadTab ? "已删除本剧下载" : "已删除本剧全部点播缓存",
+                                    Toast.LENGTH_SHORT).show();
+                            refresh();
+                        }
                     }
                 })
                 .show();
     }
 
-    /** 取当前主题的正文颜色：系统弹窗是浅底深字，写死白色会看不见 */
-    private int themeTextColor() {
-        try {
-            android.util.TypedValue value = new android.util.TypedValue();
-            if (mContext.getTheme().resolveAttribute(android.R.attr.textColorPrimary, value, true)) {
-                if (value.resourceId != 0) {
-                    //主题里给的可能是颜色状态列表(如 primary_text_light)，直接取默认色
-                    return mContext.getResources().getColorStateList(value.resourceId).getDefaultColor();
-                }
-                return value.data;
-            }
-        } catch (Throwable ignored) {
-        }
-        return android.graphics.Color.BLACK;
-    }
-
-    private void handleAction(int action, DownloadTask task) {
-        switch (action) {
-            case ACTION_PLAY:
-                playTask(task);
-                break;
-            case ACTION_START:
-                VideoDownloader.get().start(task);
-                break;
-            case ACTION_PAUSE:
-                VideoDownloader.get().pause(task);
-                break;
-            case ACTION_DELETE_FILE:
-                VideoDownloader.get().remove(task, true);
-                Toast.makeText(mContext, "已删除任务与文件", Toast.LENGTH_SHORT).show();
-                break;
-            case ACTION_REMOVE:
-                VideoDownloader.get().remove(task, false);
-                Toast.makeText(mContext, "已移除任务(文件保留)", Toast.LENGTH_SHORT).show();
-                break;
-            default:
-                break;
-        }
-    }
-
-    /**
-     * 用系统播放器打开已下载的视频
-     */
-    private void playTask(DownloadTask task) {
-        File file = TextUtils.isEmpty(task.filePath) ? null : new File(task.filePath);
-        if (file == null || !file.exists() || file.length() <= 0) {
-            //任务还在却找不到文件：多是被同名任务覆盖/删掉，或当初压根没落盘
-            Toast.makeText(mContext,
-                    (file == null ? "该任务没有本地文件" : "本地文件已丢失：" + task.filePath)
-                            + "，请重新下载",
-                    Toast.LENGTH_LONG).show();
+    /** 弹层：只列这部剧"已缓存/已下载"的集，点某一集直接播放 */
+    private void showEpisodePicker(final DramaGroupItem group) {
+        if (group == null || group.episodes.isEmpty()) {
             return;
         }
+        new EpisodePickDialog(mContext, group.title, group.episodes, new EpisodePickDialog.OnPick() {
+            @Override
+            public void onPick(DramaGroupItem.EpisodeItem ep) {
+                playEpisode(ep);
+            }
+        }).show();
+    }
+
+    private void playEpisode(DramaGroupItem.EpisodeItem ep) {
+        if (ep == null) {
+            return;
+        }
+        //优先回到详情页自动播放这一集：会走原有播放逻辑(本地缓存优先 + 自动加载弹幕)
+        if (!TextUtils.isEmpty(ep.vodId) && !TextUtils.isEmpty(ep.sourceKey)) {
+            Intent intent = new Intent(mContext, DetailActivity.class);
+            intent.putExtra("id", ep.vodId);
+            intent.putExtra("sourceKey", ep.sourceKey);
+            intent.putExtra("title", ep.title);
+            intent.putExtra("picture", ep.cover);
+            intent.putExtra("autoPlayEpisode", ep.name);
+            intent.putExtra("autoPlayPlayFlag", ep.playFlag == null ? "" : ep.playFlag);
+            startActivity(intent);
+            return;
+        }
+        //缺少详情信息：下载缓存有本地文件就直接用系统播放器播本地(无弹幕)
+        if (ep.task != null && !TextUtils.isEmpty(ep.task.filePath)) {
+            File file = new File(ep.task.filePath);
+            if (file.exists() && file.length() > 0) {
+                playLocalFile(file);
+                return;
+            }
+        }
+        Toast.makeText(mContext, "缺少剧集信息，无法直接播放", Toast.LENGTH_SHORT).show();
+    }
+
+    private void playLocalFile(File file) {
         try {
             Uri uri = FileProvider.getUriForFile(mContext, getPackageName() + ".fileprovider", file);
             Intent intent = new Intent(Intent.ACTION_VIEW);

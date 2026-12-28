@@ -144,7 +144,11 @@ public class HdrHelper {
      * 仅在显示端不支持 HDR 时启用，避免 HDR 片源在 SDR 屏上发灰、过曝。
      */
     public static boolean shouldToneMapToSdr(Context context) {
-        return !displaySupportsHdr(context);
+        try {
+            return !displaySupportsHdr(context);
+        } catch (Throwable th) {
+            return false;
+        }
     }
 
     /**

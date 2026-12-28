@@ -2,10 +2,17 @@ package com.github.tvbox.osc.util;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.util.parser.SuperParse;
+import com.github.tvbox.osc.util.cache.VodCacheManager;
+
+import android.text.TextUtils;
 
 import java.io.FilterInputStream;
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -50,10 +57,20 @@ public class Proxy {
             String url = params.get("url");
             String type = params.get("type");
             url = URLDecoder.decode(url,"UTF-8");
+            String cacheKey = params.get("cacheKey");
+            boolean cacheOn = !TextUtils.isEmpty(cacheKey);
 
             OkHttpClient client = OkGoHelper.ItvClient;
             assert type != null;
             if (type.equals("m3u8")) {
+                File manifestCache = cacheOn ? cacheFile(cacheKey, url, ".m3u8") : null;
+                if (manifestCache != null && manifestCache.exists() && manifestCache.length() > 0) {
+                    //已缓存过这集的播放列表：直接读缓存(离线也能起播)
+                    result[0] = 200;
+                    result[1] = "application/vnd.apple.mpegurl";
+                    result[2] = new FileInputStream(manifestCache);
+                    return result;
+                }
                 Request request = buildRequest(url, params);
                 try (Response response = executeRequest(client, request)) {
                     if (response.isSuccessful()) {
@@ -61,6 +78,9 @@ public class Proxy {
                         String respContent = response.body().string();
                         String finalUrl = response.request().url().toString();
                         String m3u8Content = processM3u8Content(respContent, finalUrl, params);
+                        if (manifestCache != null) {
+                            writeCacheFile(manifestCache, m3u8Content.getBytes("UTF-8"));
+                        }
                         result[0] = 200;
                         result[1] = "application/vnd.apple.mpegurl";
                         result[2] = new ByteArrayInputStream(m3u8Content.getBytes("UTF-8"));
@@ -69,13 +89,38 @@ public class Proxy {
                     }
                 }
             } else if (type.equals("ts") || type.equals("media") || type.equals("key")) {
+                String rangeVal = params.get("range");
+                if (TextUtils.isEmpty(rangeVal)) rangeVal = params.get("Range");
+                //"bytes=0-" 等于要整个文件，仍可缓存；只有真正的分段请求才绕过缓存
+                boolean hasRange = !TextUtils.isEmpty(rangeVal)
+                        && !rangeVal.replace(" ", "").equalsIgnoreCase("bytes=0-");
+                File segCache = (cacheOn && !hasRange)
+                        ? cacheFile(cacheKey, url, "key".equals(type) ? ".key" : ".seg") : null;
+                if (segCache != null) {
+                    //整文件缓存：不要把 "bytes=0-" 的 Range 透传给源，按完整文件取，方便落盘
+                    params.remove("range");
+                    params.remove("Range");
+                }
+                if (segCache != null && segCache.exists() && segCache.length() > 0) {
+                    //该分片已缓存：直接读本地文件
+                    result[0] = 200;
+                    result[1] = getMime(type, url, null);
+                    result[2] = new FileInputStream(segCache);
+                    result[3] = new LinkedHashMap<String, String>();
+                    return result;
+                }
                 Request request = buildRequest(url, params);
                 Response response = executeRequest(client, request);
                 if (response.isSuccessful()) {
                     assert response.body() != null;
                     result[0] = response.code();
                     result[1] = getMime(type, url, response);
-                    result[2] = new ResponseInputStream(response);
+                    if (segCache != null) {
+                        //边下发边写缓存：读给播放器的同时落盘，读完才改名(只留下完整分片)
+                        result[2] = new CacheWriteInputStream(response.body().byteStream(), response, segCache);
+                    } else {
+                        result[2] = new ResponseInputStream(response);
+                    }
                     result[3] = responseHeaders(response);
                 } else {
                     int code = response.code();
@@ -247,6 +292,10 @@ public class Proxy {
         appendQueryHeader(sb, params, "origin", "origin");
         appendQueryHeader(sb, params, "Cookie", "cookie");
         appendQueryHeader(sb, params, "cookie", "cookie");
+        String ck = params.get("cacheKey");
+        if (!TextUtils.isEmpty(ck)) {
+            sb.append("&cacheKey=").append(URLEncoder.encode(ck, "UTF-8"));
+        }
         return sb.toString();
     }
 
@@ -259,8 +308,10 @@ public class Proxy {
     }
 
     private static String getMime(String type, String url, Response response) {
-        String contentType = response.header("Content-Type");
-        if (contentType != null && contentType.length() > 0) return contentType;
+        if (response != null) {
+            String contentType = response.header("Content-Type");
+            if (contentType != null && contentType.length() > 0) return contentType;
+        }
         if ("key".equals(type)) return "application/octet-stream";
         String lower = url == null ? "" : url.toLowerCase();
         int query = lower.indexOf('?');
@@ -283,6 +334,126 @@ public class Proxy {
     private static void copyResponseHeader(Response response, Map<String, String> headers, String key) {
         String value = response.header(key);
         if (value != null && value.length() > 0) headers.put(key, value);
+    }
+
+    /** 某一集缓存目录下的缓存文件(按 url 的 md5 命名) */
+    private static File cacheFile(String cacheKey, String url, String ext) {
+        File dir = VodCacheManager.ijkProxyDir(cacheKey);
+        return new File(dir, MD5.string2MD5(url) + ext);
+    }
+
+    /** 原子写文件：先写 .part 再改名，避免留下半截文件被当成完整缓存 */
+    private static void writeCacheFile(File dest, byte[] data) {
+        try {
+            File parent = dest.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            File part = new File(dest.getAbsolutePath() + ".part");
+            FileOutputStream fos = new FileOutputStream(part);
+            try {
+                fos.write(data);
+                fos.flush();
+            } finally {
+                fos.close();
+            }
+            if (dest.exists()) {
+                dest.delete();
+            }
+            part.renameTo(dest);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 边下发边写缓存：读给播放器的同时把字节落盘，读到 EOF 才把 .part 改名成正式文件。
+     * 播放器中途放弃(拖进度等)时删掉 .part，不会留下不完整的"假缓存"。
+     */
+    private static class CacheWriteInputStream extends FilterInputStream {
+        private final Response response;
+        private final File dest;
+        private final File part;
+        private FileOutputStream fos;
+        private boolean completed;
+
+        CacheWriteInputStream(InputStream in, Response response, File dest) throws IOException {
+            super(in);
+            this.response = response;
+            this.dest = dest;
+            this.part = new File(dest.getAbsolutePath() + ".part");
+            File parent = dest.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            this.fos = new FileOutputStream(part);
+        }
+
+        @Override
+        public int read() throws IOException {
+            int b = super.read();
+            if (b >= 0) {
+                try {
+                    fos.write(b);
+                } catch (Throwable ignored) {
+                }
+            } else {
+                complete();
+            }
+            return b;
+        }
+
+        @Override
+        public int read(byte[] buf, int off, int len) throws IOException {
+            int n = super.read(buf, off, len);
+            if (n > 0) {
+                try {
+                    fos.write(buf, off, n);
+                } catch (Throwable ignored) {
+                }
+            } else if (n < 0) {
+                complete();
+            }
+            return n;
+        }
+
+        private void complete() {
+            if (completed) return;
+            completed = true;
+            try {
+                fos.flush();
+                fos.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (dest.exists()) {
+                    dest.delete();
+                }
+                part.renameTo(dest);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            try {
+                super.close();
+            } finally {
+                try {
+                    response.close();
+                } catch (Throwable ignored) {
+                }
+                if (!completed) {
+                    try {
+                        fos.close();
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        part.delete();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
     }
 
     private static class ResponseInputStream extends FilterInputStream {

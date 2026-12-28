@@ -23,8 +23,8 @@ android {
     defaultConfig {
         applicationId 'com.github.tvbox.osc.jun'
         targetSdkVersion 28
-        versionCode 73
-        versionName '1.8.20'
+        versionCode 80
+        versionName '1.9.6'
         multiDexEnabled true
         //设置room的Schema的位置
         javaCompileOptions {
@@ -225,4 +225,3 @@ dependencies {
     implementation ('org.chromium.net:cronet-embedded:101.4951.41')
     implementation 'org.brotli:dec:0.1.2'
 }
-

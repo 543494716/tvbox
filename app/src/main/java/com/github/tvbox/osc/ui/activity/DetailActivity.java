@@ -822,6 +822,62 @@ public class DetailActivity extends BaseActivity {
         }
     }
 
+    /**
+     * 从下载/缓存页点某一集进来：按集名找到对应集数，切到该线路并开始播放。
+     */
+    private void autoPlayMatchedEpisode() {
+        try {
+            if (vodInfo == null || vodInfo.seriesMap == null || vodInfo.seriesMap.isEmpty()) {
+                return;
+            }
+            String flag = (!TextUtils.isEmpty(autoPlayPlayFlag) && vodInfo.seriesMap.containsKey(autoPlayPlayFlag))
+                    ? autoPlayPlayFlag : vodInfo.playFlag;
+            int idx = -1;
+            List<VodInfo.VodSeries> list = vodInfo.seriesMap.get(flag);
+            if (list != null) {
+                for (int i = 0; i < list.size(); i++) {
+                    if (autoPlayEpisode.equals(list.get(i).name)) {
+                        idx = i;
+                        break;
+                    }
+                }
+            }
+            if (idx < 0) {
+                for (String f : vodInfo.seriesMap.keySet()) {
+                    List<VodInfo.VodSeries> l = vodInfo.seriesMap.get(f);
+                    if (l == null) continue;
+                    for (int i = 0; i < l.size(); i++) {
+                        if (autoPlayEpisode.equals(l.get(i).name)) {
+                            flag = f;
+                            idx = i;
+                            break;
+                        }
+                    }
+                    if (idx >= 0) break;
+                }
+            }
+            if (idx < 0) {
+                return;
+            }
+            vodInfo.playFlag = flag;
+            vodInfo.playIndex = idx;
+            if (vodInfo.seriesFlags != null) {
+                for (VodInfo.VodSeriesFlag f : vodInfo.seriesFlags) {
+                    f.selected = f.name.equals(flag);
+                }
+            }
+            seriesFlagAdapter.notifyDataSetChanged();
+            refreshList();
+            updateEpisodeNameDisplay();
+            setTextShow(tvPlayUrl, "播放地址：", vodInfo.seriesMap.get(flag).get(idx).url);
+            autoPlayEpisode = "";
+            jumpToPlay();
+            enterFullPreview();
+        } catch (Throwable th) {
+            th.printStackTrace();
+        }
+    }
+
     private void updatePreviewVodInfo() {
         if (previewVodInfo == null) {
             previewVodInfo = new VodInfo();
@@ -879,6 +935,7 @@ public class DetailActivity extends BaseActivity {
         mGridViewLayoutMgr.setSpanCount(offset);
         //集名前的序号按当前正/倒序计算，保证显示的是真实集号
         seriesAdapter.setReverseSort(vodInfo.reverseSort);
+        seriesAdapter.setCacheContext(vodInfo.sourceKey, vodInfo.name);
         seriesAdapter.setNewData(vodInfo.seriesMap.get(vodInfo.playFlag));
 
         setSeriesGroupOptions();
@@ -1129,6 +1186,10 @@ public class DetailActivity extends BaseActivity {
 
                         refreshList();
                         updateEpisodeNameDisplay();
+                        //从下载/缓存页点某一集进来：自动定位并开始播放这一集
+                        if (!TextUtils.isEmpty(autoPlayEpisode)) {
+                            autoPlayMatchedEpisode();
+                        }
                         if (showPreview) {
                             //从历史记录/搜索结果进入详情、或切换线路时都**不自动播放**：
                             //先展示所有线路和集数，等用户手动点某一集再开始播
@@ -1174,12 +1235,17 @@ public class DetailActivity extends BaseActivity {
 
     private String  vod_picture="";
     private String  vod_name="";
+    /** 从下载/缓存页点某一集进来时，要自动播放的集名与线路 */
+    private String autoPlayEpisode = "";
+    private String autoPlayPlayFlag = "";
     private void initData() {
         Intent intent = getIntent();
         if (intent != null && intent.getExtras() != null) {
             Bundle bundle = intent.getExtras();
             vod_name=bundle.getString("title", "");
             vod_picture=bundle.getString("picture", "");
+            autoPlayEpisode = bundle.getString("autoPlayEpisode", "");
+            autoPlayPlayFlag = bundle.getString("autoPlayPlayFlag", "");
             fromCollect = bundle.getBoolean("collect", false);
             Object fallbackCandidates = bundle.getSerializable(EXTRA_DETAIL_FALLBACK_CANDIDATES);
             if (fallbackCandidates instanceof ArrayList) {
@@ -2369,6 +2435,8 @@ public class DetailActivity extends BaseActivity {
             if (existing != null) {
                 //播放自动缓存建的任务转成手动下载：不再被换集逻辑停止，并从断点/当前位置继续
                 existing.autoCache = false;
+                if (TextUtils.isEmpty(existing.cover)) existing.cover = vodInfo.pic;
+                if (TextUtils.isEmpty(existing.vodId)) existing.vodId = vodInfo.id;
                 if (existing.status != com.github.tvbox.osc.bean.DownloadTask.STATUS_RUNNING) {
                     downloader.start(existing);
                 } else {
@@ -2379,6 +2447,8 @@ public class DetailActivity extends BaseActivity {
             }
             com.github.tvbox.osc.bean.DownloadTask task = downloader.createTask(
                     sourceKey, playFlag, vodInfo.name, series.name, series.url);
+            task.cover = vodInfo.pic;
+            task.vodId = vodInfo.id;
             downloader.enqueue(task);
             count++;
         }

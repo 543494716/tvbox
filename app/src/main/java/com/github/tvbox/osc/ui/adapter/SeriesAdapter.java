@@ -22,6 +22,9 @@ public class SeriesAdapter extends BaseQuickAdapter<VodInfo.VodSeries, BaseViewH
     private V7GridLayoutManager mGridLayoutManager;
     /** 剧集是否按倒序展示(倒序时列表位置与真实集号是反的，序号要反过来算) */
     private boolean reverseSort;
+    /** 当前这部剧的站点/剧名，用来判断某集是否已下载/已缓存 */
+    private String ctxSourceKey = "";
+    private String ctxTitle = "";
 
     public SeriesAdapter(V7GridLayoutManager gridLayoutManager) {
         super(R.layout.item_series, new ArrayList<>());
@@ -33,11 +36,20 @@ public class SeriesAdapter extends BaseQuickAdapter<VodInfo.VodSeries, BaseViewH
         this.reverseSort = reverseSort;
     }
 
+    /** 由详情页同步当前剧集信息，用于给"已缓存/已下载"的集换个颜色 */
+    public void setCacheContext(String sourceKey, String title) {
+        this.ctxSourceKey = sourceKey == null ? "" : sourceKey;
+        this.ctxTitle = title == null ? "" : title;
+    }
+
     @Override
     protected void convert(BaseViewHolder helper, VodInfo.VodSeries item) {
         TextView tvSeries = helper.getView(R.id.tvSeries);
         if (item.selected) {
             tvSeries.setTextColor(mContext.getResources().getColor(R.color.color_02F8E1));
+        } else if (isEpisodeAvailable(item.name)) {
+            //已缓存或已下载的集：用绿色区分，方便一眼看出哪些能直接本地播
+            tvSeries.setTextColor(mContext.getResources().getColor(R.color.color_00FF0A));
         } else {
             tvSeries.setTextColor(Color.WHITE);
         }
@@ -71,5 +83,36 @@ public class SeriesAdapter extends BaseQuickAdapter<VodInfo.VodSeries, BaseViewH
         if (mGridViewQuality != null && mGridViewQuality.getVisibility() == View.VISIBLE && helper.getLayoutPosition() < mGridLayoutManager.getSpanCount()) {
             helper.itemView.setNextFocusUpId(R.id.mGridViewQuality);
         }
+    }
+
+    /** 这一集是否已下载(下载缓存)或已缓存(点播缓存) */
+    private boolean isEpisodeAvailable(String episode) {
+        if (android.text.TextUtils.isEmpty(ctxTitle) || android.text.TextUtils.isEmpty(episode)) {
+            return false;
+        }
+        try {
+            if (com.github.tvbox.osc.util.cache.VodCacheManager.get().hasEpisodeIgnoreFlag(ctxTitle, episode)) {
+                return true;
+            }
+            java.util.List<com.github.tvbox.osc.bean.DownloadTask> tasks =
+                    com.github.tvbox.osc.util.download.DownloadStore.get().getTasks();
+            for (com.github.tvbox.osc.bean.DownloadTask t : tasks) {
+                if (t == null || t.status != com.github.tvbox.osc.bean.DownloadTask.STATUS_DONE) {
+                    continue;
+                }
+                if (!android.text.TextUtils.equals(t.title, ctxTitle)
+                        || !android.text.TextUtils.equals(t.episode, episode)) {
+                    continue;
+                }
+                if (!android.text.TextUtils.isEmpty(t.filePath)) {
+                    java.io.File f = new java.io.File(t.filePath);
+                    if (f.exists() && f.length() > 0) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 }

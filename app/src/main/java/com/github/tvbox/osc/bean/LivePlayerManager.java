@@ -18,12 +18,20 @@ public class LivePlayerManager {
 
     public void init(VideoView videoView) {
         try {
+            //直播不走点播缓存：进直播前把缓存关掉，避免串用上一集的缓存
+            try {
+                xyz.doikki.videoplayer.exo.ExoMediaSourceHelper.getInstance(
+                        com.github.tvbox.osc.base.App.getInstance()).setCacheEnabled(false);
+                xyz.doikki.videoplayer.exo.ExoMediaSourceHelper.getInstance(
+                        com.github.tvbox.osc.base.App.getInstance()).setCacheKeyPrefix(null);
+            } catch (Throwable ignored) {
+            }
             defaultPlayerConfig.put("pl", Hawk.get(HawkConfig.LIVE_PLAY_TYPE, Hawk.get(HawkConfig.PLAY_TYPE, 2)));
             if (defaultPlayerConfig.optInt("pl", 2) == 0) {
                 defaultPlayerConfig.put("pl", 2);
             }
             defaultPlayerConfig.put("ijk", Hawk.get(HawkConfig.IJK_CODEC, "硬解码"));
-            defaultPlayerConfig.put("pr", Hawk.get(HawkConfig.PLAY_RENDER, 0));
+            defaultPlayerConfig.put("pr", Hawk.get(HawkConfig.PLAY_RENDER, 1));
             defaultPlayerConfig.put("sc", Hawk.get(HawkConfig.LIVE_PLAY_SCALE, 0));
         } catch (JSONException e) {
             e.printStackTrace();

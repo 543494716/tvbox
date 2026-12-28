@@ -30,7 +30,7 @@ public class SourceVerifier {
     /** 单个源的最长等待时间(毫秒) */
     private static final long TIMEOUT_MS = 10000;
     /** 并发数，避免同时发出几十个请求 */
-    private static final int THREADS = 8;
+    private static final int THREADS = 3;
 
     /** 校验结果 */
     public static class Result {

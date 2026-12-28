@@ -140,6 +140,8 @@ import tv.danmaku.ijk.media.player.IjkTimedText;
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.player.ProgressManager;
 import xyz.doikki.videoplayer.player.VideoView;
+import xyz.doikki.videoplayer.exo.ExoMediaSourceHelper;
+import com.github.tvbox.osc.util.cache.VodCacheManager;
 
 public class PlayFragment extends BaseLazyFragment {
     private static final int MSG_PARSE_TIMEOUT = 100;
@@ -1253,8 +1255,8 @@ public class PlayFragment extends BaseLazyFragment {
             handleResolvePlayUrlFailed("获取播放地址为空");
             return;
         }
-        //播放的同时把这一集缓存到下载目录(设置-播放自动缓存可关闭)：下好后点这集就直接播本地
-        autoCacheCurrentEpisode(url, headers);
+        //点播缓存：不再后台下载整集，改为播放器边播边缓存，这里先按"这一集"设置缓存 key
+        setupVodCache(url);
         //本地已下载文件始终记下来(它的"重播/投屏/失败信息"都要用这个地址)；
         //网络地址只在没有重试过时记录，保证"重试当前地址"用的仍是最初那条地址
         if(autoRetryCount==0 || playingLocalFile)webPlayUrl=url;
@@ -1322,6 +1324,42 @@ public class PlayFragment extends BaseLazyFragment {
                 }
             }
         });
+    }
+
+    /**
+     * 点播缓存：播放前设置"这一集"的缓存 key 并记录已看。
+     *
+     * <p>播放器(Exo)会边播边把看过的数据写进本地缓存，下次再点这一集优先从缓存读、不额外下载。
+     * 只在"点播 + http 远程地址 + 开启点播缓存"时启用；本地文件/直播/关闭时禁用。
+     */
+    private void setupVodCache(String url) {
+        try {
+            ExoMediaSourceHelper helper = ExoMediaSourceHelper.getInstance(requireContext());
+            boolean enable = Hawk.get(HawkConfig.AUTO_CACHE_ON_PLAY, true)
+                    && !TextUtils.isEmpty(url)
+                    && url.startsWith("http")
+                    && mVodInfo != null
+                    && mVodInfo.seriesMap != null
+                    && !TextUtils.isEmpty(mVodInfo.playFlag)
+                    && mVodInfo.seriesMap.get(mVodInfo.playFlag) != null
+                    && mVodInfo.playIndex >= 0
+                    && mVodInfo.playIndex < mVodInfo.seriesMap.get(mVodInfo.playFlag).size();
+            if (!enable) {
+                helper.setCacheEnabled(false);
+                helper.setCacheKeyPrefix(null);
+                com.github.tvbox.osc.player.IjkMediaPlayer.setPlayCacheKey(null);
+                return;
+            }
+            VodInfo.VodSeries series = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.playIndex);
+            String epKey = VodCacheManager.episodeKey(mVodInfo.sourceKey, mVodInfo.playFlag, mVodInfo.name, series.name);
+            helper.setCacheKeyPrefix(epKey);
+            helper.setCacheEnabled(true);
+            com.github.tvbox.osc.player.IjkMediaPlayer.setPlayCacheKey(epKey);
+            VodCacheManager.get().notePlayed(mVodInfo.sourceKey, mVodInfo.playFlag, mVodInfo.name,
+                    series.name, mVodInfo.pic, mVodInfo.id);
+        } catch (Throwable th) {
+            th.printStackTrace();
+        }
     }
 
     /** 当前正在播的这一集 */
@@ -1885,7 +1923,7 @@ public class PlayFragment extends BaseLazyFragment {
             if (mVodPlayerCfg.optInt("pl", 2) == 0) {
                 mVodPlayerCfg.put("pl", 2);
             }
-            mVodPlayerCfg.put("pr", Hawk.get(HawkConfig.PLAY_RENDER, 0));
+            mVodPlayerCfg.put("pr", Hawk.get(HawkConfig.PLAY_RENDER, 1));
             if (!mVodPlayerCfg.has("ijk")) {
                 mVodPlayerCfg.put("ijk", Hawk.get(HawkConfig.IJK_CODEC, "硬解码"));
             }

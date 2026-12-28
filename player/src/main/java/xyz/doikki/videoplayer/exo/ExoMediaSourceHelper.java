@@ -14,8 +14,10 @@ import com.google.android.exoplayer2.source.dash.DashMediaSource;
 import com.google.android.exoplayer2.source.hls.HlsMediaSource;
 import com.google.android.exoplayer2.source.rtsp.RtspMediaSource;
 import com.google.android.exoplayer2.upstream.DataSource;
+import com.google.android.exoplayer2.upstream.DataSpec;
 import com.google.android.exoplayer2.upstream.cache.Cache;
 import com.google.android.exoplayer2.upstream.cache.CacheDataSource;
+import com.google.android.exoplayer2.upstream.cache.CacheKeyFactory;
 import com.google.android.exoplayer2.upstream.cache.LeastRecentlyUsedCacheEvictor;
 import com.google.android.exoplayer2.upstream.cache.SimpleCache;
 
@@ -34,6 +36,10 @@ public final class ExoMediaSourceHelper {
     private OkHttpDataSource.Factory mHttpDataSourceFactory;
     private Cache mCache;
     private OkHttpClient mClient;
+    /** 是否开启点播流式缓存(边播边写入本地，供下次复用) */
+    private boolean cacheEnabled;
+    /** 当前这一集的缓存 key 前缀(按"站点+剧+集"生成，换集时更新) */
+    private String cacheKeyPrefix;
 
     private ExoMediaSourceHelper(Context context) {
         mAppContext = context.getApplicationContext();
@@ -60,7 +66,7 @@ public final class ExoMediaSourceHelper {
     }
 
     public MediaSource getMediaSource(String uri, Map<String, String> headers) {
-        return getMediaSource(uri, headers, false);
+        return getMediaSource(uri, headers, isCacheEnabled());
     }
 
     public MediaSource getMediaSource(String uri, boolean isCache) {
@@ -72,7 +78,7 @@ public final class ExoMediaSourceHelper {
     }
 
     public MediaSource getHlsMediaSource(String uri, Map<String, String> headers) {
-        return getMediaSource(uri, headers, false, C.TYPE_HLS);
+        return getMediaSource(uri, headers, isCacheEnabled(), C.TYPE_HLS);
     }
 
     private MediaSource getMediaSource(String uri, Map<String, String> headers, boolean isCache, int contentType) {
@@ -173,16 +179,28 @@ public final class ExoMediaSourceHelper {
         if (mCache == null) {
             mCache = newCache();
         }
-        return new CacheDataSource.Factory()
+        CacheDataSource.Factory factory = new CacheDataSource.Factory()
                 .setCache(mCache)
                 .setUpstreamDataSourceFactory(getDataSourceFactory())
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+        final String prefix = cacheKeyPrefix;
+        if (!TextUtils.isEmpty(prefix)) {
+            //按集加前缀：换集/换源后地址变了也能命中同一集的缓存；删某个剧集缓存时按前缀整体清掉
+            factory.setCacheKeyFactory(new CacheKeyFactory() {
+                @Override
+                public String buildCacheKey(DataSpec dataSpec) {
+                    String base = dataSpec.key != null ? dataSpec.key : String.valueOf(dataSpec.uri);
+                    return prefix + "|" + base;
+                }
+            });
+        }
+        return factory;
     }
 
     private Cache newCache() {
         return new SimpleCache(
-                new File(externalCacheDir(), "exo-video-cache"),//缓存目录
-                new LeastRecentlyUsedCacheEvictor(512 * 1024 * 1024),//缓存大小，默认512M，使用LRU算法实现
+                new File(externalCacheDir(), "vod-play-cache"),//点播缓存目录(独立于下载目录)
+                new LeastRecentlyUsedCacheEvictor(2L * 1024 * 1024 * 1024),//缓存上限2G，LRU淘汰
                 new ExoDatabaseProvider(mAppContext));
     }
 
@@ -242,5 +260,73 @@ public final class ExoMediaSourceHelper {
 
     public void setCache(Cache cache) {
         this.mCache = cache;
+    }
+
+    /** 点播缓存是否开启 */
+    public boolean isCacheEnabled() {
+        return cacheEnabled;
+    }
+
+    public void setCacheEnabled(boolean enabled) {
+        this.cacheEnabled = enabled;
+    }
+
+    /** 设置当前这一集的缓存 key 前缀(为空表示不按集区分) */
+    public void setCacheKeyPrefix(String prefix) {
+        this.cacheKeyPrefix = prefix;
+    }
+
+    /** 删除某一集(按 key 前缀)的全部缓存 */
+    public void evictEpisode(String episodeKey) {
+        if (TextUtils.isEmpty(episodeKey)) return;
+        try {
+            if (mCache == null) {
+                mCache = newCache();
+            }
+            String prefix = episodeKey + "|";
+            java.util.List<String> keys = new java.util.ArrayList<>(mCache.getKeys());
+            for (String key : keys) {
+                if (key != null && key.startsWith(prefix)) {
+                    try {
+                        mCache.removeResource(key);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable th) {
+            th.printStackTrace();
+        }
+    }
+
+    /** 清空全部点播缓存(清除缓存时调用) */
+    public void clearCache() {
+        try {
+            if (mCache != null) {
+                mCache.release();
+            }
+        } catch (Throwable th) {
+            th.printStackTrace();
+        }
+        mCache = null;
+        try {
+            deleteDir(new File(externalCacheDir(), "vod-play-cache"));
+        } catch (Throwable th) {
+            th.printStackTrace();
+        }
+    }
+
+    private void deleteDir(File dir) {
+        if (dir == null || !dir.exists()) return;
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f.isDirectory()) {
+                    deleteDir(f);
+                } else {
+                    f.delete();
+                }
+            }
+        }
+        dir.delete();
     }
 }

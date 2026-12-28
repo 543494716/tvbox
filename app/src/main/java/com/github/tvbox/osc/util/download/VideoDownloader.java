@@ -1,10 +1,15 @@
 package com.github.tvbox.osc.util.download;
 
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
+import android.widget.Toast;
 
+import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.bean.DownloadTask;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.OkGoHelper;
+import com.github.tvbox.osc.util.cache.VodCacheManager;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -205,6 +210,10 @@ public class VideoDownloader {
                 //本来就在下
                 return;
             }
+            if (task.status != DownloadTask.STATUS_RUNNING) {
+                //失败/暂停后重新开始：允许再次尝试解析/嗅探拿直链
+                task.sniffTried = false;
+            }
             task.status = DownloadTask.STATUS_RUNNING;
             task.message = "";
             if (!pendingTasks.contains(task)) {
@@ -279,6 +288,20 @@ public class VideoDownloader {
     /** 该任务当前是否仍由这个 worker 负责(没被暂停、也没被重新开始) */
     private boolean isActive(DownloadTask task, long token) {
         if (task == null || task.isDone() || task.status != DownloadTask.STATUS_RUNNING) {
+            return false;
+        }
+        Long current = runTokens.get(task.id);
+        return current != null && current.longValue() == token;
+    }
+
+    /**
+     * 判断当前 worker 是否仍是这个任务的有效执行者。
+     *
+     * <p>与 {@link #isActive} 不同：这里不看 task.status。下载失败后 fail() 会把状态改成 ERROR，
+     * 此时 worker 还没退出(仍是当前令牌)，还需要继续尝试"解析/嗅探兜底"等恢复逻辑。
+     */
+    private boolean isWorkerAlive(DownloadTask task, long token) {
+        if (task == null || task.isDone()) {
             return false;
         }
         Long current = runTokens.get(task.id);
@@ -364,8 +387,47 @@ public class VideoDownloader {
             //记住这次用的是不是"上次保存的地址"：进程被杀/放置太久后，直链常已过期
             String savedUrl = TextUtils.isEmpty(task.url) ? "" : task.url;
             if (TextUtils.isEmpty(task.url)) {
-                if (!resolvePlayUrl(task)) {
+                PlayUrlResolver.Target base = PlayUrlResolver.resolve(task.sourceKey, task.playFlag, task.pageUrl);
+                if (!isWorkerAlive(task, token)) {
+                    return; // 解析期间被暂停/删除/替换了 worker
+                }
+                if (base == null || TextUtils.isEmpty(base.url)) {
+                    String msg = base == null || TextUtils.isEmpty(base.message) ? "解析播放地址失败" : base.message;
+                    if (base != null) {
+                        msg = msg + "（resolve地址为空, raw=" + (base.rawUrl == null ? "" : base.rawUrl)
+                                + ", prefix=" + (base.playUrlPrefix == null ? "" : base.playUrlPrefix) + "）";
+                    }
+                    fail(task, msg);
                     return;
+                }
+                if (!base.needParse) {
+                    task.url = base.url;
+                    task.headerJson = PlayUrlResolver.headersToJson(base.headers);
+                    DownloadStore.get().update(task);
+                } else {
+                    LOG.i(TAG + "-need-parse:" + task.getDisplayName() + " msg=" + base.message);
+                    task.message = "正在解析/嗅探直链...";
+                    DownloadStore.get().update(task);
+                    PlayUrlResolver.Target resolved = PlayUrlResolver.resolveForDownload(base, task.sourceKey, task.playFlag, false);
+                    if (!isWorkerAlive(task, token)) {
+                        return;
+                    }
+                    if (resolved == null || TextUtils.isEmpty(resolved.url)) {
+                        String msg = TextUtils.isEmpty(base.message) ? "该线路需要解析后才能播放，暂不支持下载" : base.message;
+                        String detail = PlayUrlResolver.getLastError();
+                        if (!TextUtils.isEmpty(detail)) {
+                            msg = msg + "（" + detail + "）";
+                        }
+                        fail(task, msg);
+                        return;
+                    }
+                    task.url = resolved.url;
+                    task.headerJson = PlayUrlResolver.headersToJson(resolved.headers);
+                    task.fallbackVodCache = true;
+                    task.sniffTried = true;
+                    task.status = DownloadTask.STATUS_RUNNING;
+                    task.message = "";
+                    DownloadStore.get().update(task);
                 }
             }
             if (TextUtils.isEmpty(task.filePath)) {
@@ -374,13 +436,58 @@ public class VideoDownloader {
                 task.filePath = avoidFilePathConflict(task, buildFilePath(task));
             }
             runDownload(task, token);
+            if (task.status == DownloadTask.STATUS_ERROR && isWorkerAlive(task, token) && !task.sniffTried) {
+                //直接下载失败(例如返回网页/需要解析)：重新走一次解析/嗅探，拿到真正直链后按"下载转点播缓存"再下
+                String oldMsg = task.message;
+                task.sniffTried = true;
+                task.status = DownloadTask.STATUS_RUNNING;
+                task.message = "正在解析/嗅探直链...";
+                DownloadStore.get().update(task);
+                LOG.i(TAG + "-try-parse-sniff:" + task.getDisplayName() + " reason=" + task.message);
+                PlayUrlResolver.Target base = PlayUrlResolver.resolve(task.sourceKey, task.playFlag, task.pageUrl);
+                PlayUrlResolver.Target resolved = base == null ? null
+                        : PlayUrlResolver.resolveForDownload(base, task.sourceKey, task.playFlag, true);
+                if (!isWorkerAlive(task, token)) {
+                    return; // 嗅探期间被暂停/删除
+                }
+                if (resolved != null && !TextUtils.isEmpty(resolved.url)) {
+                    task.url = resolved.url;
+                    task.headerJson = PlayUrlResolver.headersToJson(resolved.headers);
+                    task.fallbackVodCache = true;
+                    resetProgress(task);
+                    task.filePath = "";
+                    task.message = "";
+                    task.status = DownloadTask.STATUS_RUNNING;
+                    DownloadStore.get().update(task);
+                    LOG.i(TAG + "-fallback-vodcache:" + task.getDisplayName() + " -> " + resolved.url);
+                    return;
+                }
+                String detail = PlayUrlResolver.getLastError();
+                String finalMsg = TextUtils.isEmpty(oldMsg) ? "解析/嗅探失败" : oldMsg;
+                if (!TextUtils.isEmpty(detail)) {
+                    finalMsg = finalMsg + "（" + detail + "）";
+                }
+                fail(task, finalMsg);
+                return;
+            }
             if (task.status == DownloadTask.STATUS_ERROR && !TextUtils.isEmpty(savedUrl)
-                    && isActive(task, token)) {
+                    && !task.fallbackVodCache && isWorkerAlive(task, token)) {
                 retryAfterResolve(task, savedUrl, token);
+            }
+            //仍失败且还没尝试过解析/嗅探：转"点播缓存"方式(换到点播缓存目录、单连接)再缓存一次(只一次)
+            if (task.status == DownloadTask.STATUS_ERROR && !task.fallbackVodCache && !task.sniffTried
+                    && !TextUtils.isEmpty(task.url) && isWorkerAlive(task, token)) {
+                LOG.i(TAG + "-fallback-vodcache:" + task.getDisplayName() + " reason=" + task.message);
+                task.fallbackVodCache = true;
+                resetProgress(task);
+                task.filePath = "";
+                task.message = "";
+                task.status = DownloadTask.STATUS_RUNNING; // 让本次 worker 收尾时重新入队
+                DownloadStore.get().update(task);
             }
         } catch (Throwable th) {
             LOG.i(TAG + "-error:" + th);
-            if (isActive(task, token)) {
+            if (isWorkerAlive(task, token)) {
                 fail(task, readableError(th));
             }
         }
@@ -531,7 +638,7 @@ public class VideoDownloader {
         } else if (!resume) {
             //未续传：先探测服务端是否支持 Range，支持则直接走多连接分段下载(单连接常被限速)
             long parallelTotal = probeTotalSize(task);
-            if (parallelTotal >= FILE_PARALLEL_MIN_SIZE) {
+            if (!task.fallbackVodCache && parallelTotal >= FILE_PARALLEL_MIN_SIZE) {
                 if (downloadFileParallel(task, file, parallelTotal, token)) {
                     return;
                 }
@@ -1047,7 +1154,7 @@ public class VideoDownloader {
         }
         //并发预取下几个分片(按顺序写入)，并给输出加缓冲：
         //串行"下一个分片等上一个下完" + 无缓冲小块写，会让下载比边播边缓冲还慢
-        final int window = parallelConnections();
+        final int window = task.fallbackVodCache ? 1 : parallelConnections();
         ExecutorService segmentPool = Executors.newFixedThreadPool(window);
         Map<Integer, java.util.concurrent.Future<byte[]>> pending = new HashMap<>();
         int nextSegment = startSegment;
@@ -1177,7 +1284,8 @@ public class VideoDownloader {
                 hasUserAgent = true;
             }
             try {
-                builder.add(key, value);
+                // 用 set 避免大小写不同(如 User-Agent 与 user-agent)导致重复请求头
+                builder.set(key, value.trim());
             } catch (Throwable ignored) {
             }
         }
@@ -1318,7 +1426,11 @@ public class VideoDownloader {
         if (TextUtils.isEmpty(name)) {
             name = "download_" + System.currentTimeMillis();
         }
-        return new File(DownloadStore.getDownloadDir(), name + ext).getAbsolutePath();
+        File baseDir = task.fallbackVodCache ? VodCacheManager.download2CacheDir() : DownloadStore.getDownloadDir();
+        if (task.fallbackVodCache && !baseDir.exists()) {
+            baseDir.mkdirs();
+        }
+        return new File(baseDir, name + ext).getAbsolutePath();
     }
 
     /**

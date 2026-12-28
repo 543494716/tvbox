@@ -223,8 +223,12 @@ public class ModelSettingFragment extends BaseLazyFragment {
         tvHomeApi.setText(ApiConfig.get().getHomeSourceBean().getName());
         tvScale.setText(PlayerHelper.getScaleName(Hawk.get(HawkConfig.PLAY_SCALE, 0)));
         tvPlay.setText(PlayerHelper.getPlayerName(Hawk.get(HawkConfig.PLAY_TYPE, 2)));
-        tvRender.setText(PlayerHelper.getRenderName(Hawk.get(HawkConfig.PLAY_RENDER, 0)));
+        tvRender.setText(PlayerHelper.getRenderName(Hawk.get(HawkConfig.PLAY_RENDER, 1)));
         tvIjkCachePlay.setText(Hawk.get(HawkConfig.IJK_CACHE_PLAY, false) ? "开启" : "关闭");
+        android.widget.TextView aboutVer = findViewById(R.id.tvAboutVersion);
+        if (aboutVer != null) {
+            aboutVer.setText("v" + com.github.tvbox.osc.BuildConfig.VERSION_NAME);
+        }
         tvHomeDefaultShow = findViewById(R.id.tvHomeText);
         tvHomeDefaultShow.setText(Hawk.get(HawkConfig.DEFAULT_LOAD_LIVE, false) ? "直播" : "点播");
         tvScreenOrientation = findViewById(R.id.tvScreenOrientation);
@@ -698,7 +702,7 @@ public class ModelSettingFragment extends BaseLazyFragment {
             @Override
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
-                int defaultPos = Hawk.get(HawkConfig.PLAY_RENDER, 0);
+                int defaultPos = Hawk.get(HawkConfig.PLAY_RENDER, 1);
                 ArrayList<Integer> renders = new ArrayList<>();
                 renders.add(0);
                 renders.add(1);
@@ -943,10 +947,15 @@ public class ModelSettingFragment extends BaseLazyFragment {
             @Override
             public void onClick(View v) {
                 FastClickCheckUtil.check(v);
-                //点播播放时自动缓存该集：下次点播同一集直接播本地文件
+                //点播缓存：播放时边播边缓存看过的数据，下次点同一集直接播缓存
                 boolean enable = !Hawk.get(HawkConfig.AUTO_CACHE_ON_PLAY, true);
                 Hawk.put(HawkConfig.AUTO_CACHE_ON_PLAY, enable);
                 tvAutoCacheOnPlayText.setText(enable ? "开启" : "关闭");
+                if (!enable) {
+                    //关闭即不保留点播缓存：清掉已有的
+                    com.github.tvbox.osc.util.cache.VodCacheManager.get().clear();
+                    Toast.makeText(mContext, "已关闭点播缓存并清空", Toast.LENGTH_SHORT).show();
+                }
             }
         });
         findViewById(R.id.llHomeRecStyle).setOnClickListener(new View.OnClickListener() {
@@ -1262,6 +1271,8 @@ public class ModelSettingFragment extends BaseLazyFragment {
                 SourceViewModel.clearDiskSortCache();
                 //详情(线路/集数)本地缓存
                 com.github.tvbox.osc.util.DetailCache.clear();
+                //点播缓存(边播边存的本地缓存)也一并清掉；手动下载的文件不受影响
+                com.github.tvbox.osc.util.cache.VodCacheManager.get().clear();
             } catch (Exception e) {
                 e.printStackTrace();
             } finally {

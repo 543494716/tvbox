@@ -15,8 +15,16 @@
         android:id="@+id/cbDownloadEpisode"
         android:layout_width="@dimen/vs_28"
         android:layout_height="@dimen/vs_28"
+        android:background="@drawable/selector_episode_check_bg"
+        android:button="@null"
         android:clickable="false"
-        android:focusable="false" />
+        android:focusable="false"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:padding="0dp"
+        android:text="✓"
+        android:textColor="@color/color_FFFFFF"
+        android:textSize="@dimen/ts_18" />
 
     <TextView
         android:id="@+id/tvDownloadEpisodeName"

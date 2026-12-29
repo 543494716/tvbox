@@ -26,6 +26,10 @@ public class DownloadEpisodeAdapter extends BaseQuickAdapter<VodInfo.VodSeries, 
         }
         CheckBox checkBox = helper.getView(R.id.cbDownloadEpisode);
         checkBox.setChecked(item.selected);
+        //勾选图标由背景selector绘制，这里的"✓"仅在选中时显示
+        checkBox.setTextColor(item.selected
+                ? helper.itemView.getResources().getColor(R.color.color_FFFFFF)
+                : android.graphics.Color.TRANSPARENT);
         TextView nameView = helper.getView(R.id.tvDownloadEpisodeName);
         //加序号，和详情页/播放页的选集列表保持一致(下载列表不分倒序，序号=顺序位置)
         nameView.setText(com.github.tvbox.osc.util.EpisodeName.withIndex(
